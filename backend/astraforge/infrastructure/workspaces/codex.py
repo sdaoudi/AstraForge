@@ -205,7 +205,7 @@ class CodexWorkspaceOperator(WorkspaceOperator):
             },
         )
 
-    def run_codex(
+    def run_agent(
         self,
         request: Request,
         spec: DevelopmentSpec,
