@@ -1,10 +1,11 @@
-# Deploying to Portainer (TrueNAS)
+# Deploying to Portainer
 
 GitHub Actions builds and publishes Docker images to GHCR so Portainer can pull them without running local builds. The recommended deployment is the bundled `astraforge` image, which serves the Django API and built Vite frontend on port `8001`. Legacy split images remain available if you need them for existing stacks. The workflow emits branch/tag/sha tags for every push and a `latest` tag from `main` for:
 
 - `ghcr.io/<namespace>/astraforge` (backend API + Celery + built frontend, served together)
 - `ghcr.io/<namespace>/astraforge-backend`
 - `ghcr.io/<namespace>/astraforge-frontend`
+- `ghcr.io/<namespace>/astraforge-docs`
 - `ghcr.io/<namespace>/astraforge-llm-proxy`
 - `ghcr.io/<namespace>/astraforge-codex-cli` (on-demand Codex workspace/sandbox base; pulled by the backend/worker)
 - `ghcr.io/<namespace>/astraforge-sandbox` (pulled by the backend when it spawns sandbox containers; you don’t run it as a service)
@@ -25,7 +26,7 @@ Replace `<namespace>` with your GitHub username or org (lowercase) and keep the 
 
 ## Stack template (no reverse proxy needed)
 
-Use this Portainer stack to keep everything on a private overlay network and expose the bundled app directly on host port `8081` (change as needed). It also wires an internal-only `astraforge-sandbox` network so sandbox containers can reach the AI gateway (`llm-proxy`) without full internet egress. Images live under `ghcr.io/jeremyjouvancedev/astraforge-*`; set hostnames and adjust environment values for your TrueNAS secrets:
+Use this Portainer stack to keep everything on a private overlay network and expose the bundled app directly on host port `8081` (change as needed). It also wires an internal-only `astraforge-sandbox` network so sandbox containers can reach the AI gateway (`llm-proxy`) without full internet egress. Images live under `ghcr.io/jeremyjouvancedev/astraforge-*`; set hostnames and adjust environment values for your secrets:
 
 ```yaml
 version: "3.9"
@@ -108,6 +109,13 @@ services:
     depends_on:
       - postgres
       - redis
+    networks:
+      - astraforge
+
+  docs:
+    image: ghcr.io/jeremyjouvancedev/astraforge-docs:latest
+    ports:
+      - "3000:80"
     networks:
       - astraforge
 
@@ -246,5 +254,5 @@ Notes:
 
 Notes:
 - Keep `/var/run/docker.sock` mounted for the backend/worker only if you rely on Docker-based workspace execution; remove it on clusters where that access is not allowed.
-- Swap Postgres/Redis for external services if your TrueNAS already hosts them; update the URLs accordingly.
-- Set DNS for `astraforge.example.com` (or your preferred hostname) to the TrueNAS/Portainer host so nginx can route traffic. Add TLS by mounting certs/keys and updating the nginx config with `listen 443 ssl` plus `ssl_certificate` / `ssl_certificate_key`.
+- Swap Postgres/Redis for external services if you already host them; update the URLs accordingly.
+- Set DNS for `astraforge.example.com` (or your preferred hostname) to the Portainer host so nginx can route traffic. Add TLS by mounting certs/keys and updating the nginx config with `listen 443 ssl` plus `ssl_certificate` / `ssl_certificate_key`.
