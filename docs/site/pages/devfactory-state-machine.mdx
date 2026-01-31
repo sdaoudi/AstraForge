@@ -1,0 +1,894 @@
+# DevFactory State Machine
+
+The DevFactory state machine orchestrates multi-agent workflows with conditional transitions, retry loops, and approval gates. This guide covers all state machine capabilities with complete examples.
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Core Concepts](#core-concepts)
+- [Phase Transitions](#phase-transitions)
+- [Failure Conditions](#failure-conditions)
+- [Retry Loops](#retry-loops)
+- [Approval Gates](#approval-gates)
+- [Complete Template Examples](#complete-template-examples)
+
+---
+
+## Overview
+
+The state machine manages execution flow of multi-phase agent pipelines, supporting:
+
+- **Non-linear workflows** with conditional branching
+- **Retry loops** when phases fail validation
+- **5 failure condition types** for sophisticated decision-making
+- **Approval gates** for human-in-the-loop control
+- **Phase tracking** to prevent infinite loops
+- **Cost and metrics tracking** across all phases
+
+### State Machine Architecture
+
+```
+┌──────────────────┐
+│  Execute Phase   │
+└────────┬─────────┘
+         │
+         ▼
+┌──────────────────────────────┐
+│ Has failure_condition?       │
+├──────────────┬───────────────┤
+│     YES      │      NO       │
+└──────┬───────┴───────┬───────┘
+       │               │
+       ▼               ▼
+┌──────────────┐  ┌──────────────┐
+│  Evaluate    │  │ Has explicit │
+│  Condition   │  │ on_success?  │
+└──────┬───────┘  └──────┬───────┘
+       │                 │
+  ┌────┴────┐       ┌────┴────┐
+  │  TRUE   │       │  YES    │
+  │  (fail) │       │         │
+  └────┬────┘       └────┬────┘
+       │                 │
+       ▼                 ▼
+┌──────────────┐  ┌──────────────┐
+│  on_failure  │  │  on_success  │
+└──────────────┘  └──────────────┘
+       │                 │
+       └────────┬────────┘
+                ▼
+        ┌───────────────┐
+        │  Next Phase   │
+        └───────────────┘
+```
+
+---
+
+## Core Concepts
+
+### Linear Flow (Default)
+
+By default, phases execute sequentially:
+
+```yaml
+steps:
+  - id: "intake"      # Step 1
+  - id: "plan"        # Step 2 (runs after intake)
+  - id: "swe"         # Step 3 (runs after plan)
+```
+
+### Non-Linear Flow
+
+Use `on_success` and `on_failure` to create conditional transitions:
+
+```yaml
+- id: "qa"
+  on_success: "review"    # Go to review if tests pass
+  on_failure: "swe"       # Loop back to swe if tests fail
+  failure_condition:
+    check: "test_exit_code"
+    operator: "!="
+    value: 0
+```
+
+---
+
+## Phase Transitions
+
+The state machine determines the next phase based on:
+
+1. **Explicit transitions** (`on_success`, `on_failure`)
+2. **Failure conditions** (evaluated against artifacts/outcomes)
+3. **Linear progression** (fallback if no explicit transitions)
+
+### Example: Conditional Branching
+
+```yaml
+- id: "discovery"
+  description: "Analyze if feature is needed"
+  on_success: "intake"     # Proceed with feature
+  on_failure: "abort"      # Skip feature implementation
+  failure_condition:
+    check: "discovery_recommendation"
+    operator: "=="
+    value: "reject"
+```
+
+**Flow diagram:**
+
+```
+discovery ─(reject)──→ abort
+    │
+ (proceed)
+    ↓
+  intake → plan → ...
+```
+
+---
+
+## Failure Conditions
+
+Failure conditions enable sophisticated decision-making based on phase outputs.
+
+### Supported Condition Types
+
+| Check Type | Description | Artifact Source | Example Use Case |
+|-----------|-------------|-----------------|------------------|
+| `test_exit_code` | Exit code from test command | `test_exit_code` in artifacts | QA validation |
+| `vulnerabilities_count` | Number of security issues | Parse `sast_report.json` | SAST validation |
+| `review_approved` | Boolean approval status | Parse `checklist.yaml` | Code review gate |
+| `discovery_recommendation` | String decision | Parse `discovery_decision.yaml` | Feature viability |
+| `ci_status` | CI pipeline status | Parse `ci_report.json` | Build validation |
+
+### Operators
+
+| Operator | Description | Example |
+|----------|-------------|---------|
+| `==` | Equals | `test_exit_code == 0` |
+| `!=` | Not equals | `test_exit_code != 0` |
+| `>` | Greater than | `vulnerabilities_count > 0` |
+| `<` | Less than | `coverage_percent < 80` |
+| `in` | In list | `status in ["failed", "error"]` |
+
+### Condition Examples
+
+#### 1. Test Exit Code (QA → SWE Loop)
+
+```yaml
+- id: "qa"
+  on_success: "review"
+  on_failure: "swe"
+  failure_condition:
+    check: "test_exit_code"
+    operator: "!="
+    value: 0
+```
+
+**How it works:**
+- Agent runs tests, stores exit code in artifacts
+- State machine checks: `test_exit_code != 0`
+- If tests fail (exit code ≠ 0): loops back to `swe`
+- If tests pass (exit code = 0): proceeds to `review`
+
+#### 2. Vulnerability Count (Security → SWE Loop)
+
+```yaml
+- id: "security"
+  on_success: "review"
+  on_failure: "swe"
+  failure_condition:
+    check: "vulnerabilities_count"
+    operator: ">"
+    value: 0
+```
+
+**Expected artifact format:**
+```json
+{
+  "vulnerabilities": [
+    {
+      "severity": "high",
+      "type": "sql_injection",
+      "file": "api/users.py",
+      "line": 42
+    }
+  ]
+}
+```
+
+#### 3. Review Approval (Review → SWE Loop)
+
+```yaml
+- id: "review"
+  on_success: "mr_writer"
+  on_failure: "swe"
+  failure_condition:
+    check: "review_approved"
+    operator: "=="
+    value: false
+```
+
+**Expected artifact format:**
+```yaml
+approved: false
+issues:
+  - "Missing error handling in auth flow"
+  - "Unclear variable names in parser"
+```
+
+#### 4. Discovery Recommendation (Skip Pipeline)
+
+```yaml
+- id: "discovery"
+  on_success: "intake"
+  on_failure: "abort"
+  failure_condition:
+    check: "discovery_recommendation"
+    operator: "=="
+    value: "reject"
+```
+
+**Expected artifact format:**
+```yaml
+recommendation: "proceed"  # or "reject"
+reasoning: "Feature aligns with roadmap"
+estimated_effort_hours: 40
+```
+
+#### 5. CI Status (CI → SWE Loop)
+
+```yaml
+- id: "ci"
+  on_success: "docs"
+  on_failure: "swe"
+  failure_condition:
+    check: "ci_status"
+    operator: "!="
+    value: "passed"
+```
+
+**Expected artifact format:**
+```json
+{
+  "status": "passed",  // or "failed"
+  "build": {"passed": true},
+  "lint": {"passed": true, "warnings": 2}
+}
+```
+
+---
+
+## Retry Loops
+
+Retry loops allow automatic iteration when phases fail validation.
+
+### Pattern 1: QA → SWE (Test Failures)
+
+```
+┌─────────┐     ┌────────┐
+│   SWE   │────▶│   QA   │
+└────▲────┘     └────┬───┘
+     │               │
+     └───────────────┘
+      (tests fail)
+```
+
+**Implementation:**
+```yaml
+- id: "swe"
+  description: "Implement code"
+
+- id: "qa"
+  depends_on: ["swe"]
+  on_success: "review"
+  on_failure: "swe"
+  failure_condition:
+    check: "test_exit_code"
+    operator: "!="
+    value: 0
+```
+
+### Pattern 2: Security → SWE (Vulnerabilities)
+
+```
+┌─────────┐     ┌────────┐     ┌──────────┐
+│   SWE   │────▶│   QA   │────▶│ Security │
+└────▲────┘     └────────┘     └────┬─────┘
+     │                               │
+     └───────────────────────────────┘
+         (vulnerabilities found)
+```
+
+### Pattern 3: Multi-Level Retry
+
+Combine multiple retry patterns for comprehensive validation:
+
+```
+              ┌─────────────────────────────────────┐
+              │                                     │
+              │    ┌─────────────────────────┐     │
+              │    │                         │     │
+              │    │    ┌───────────────┐    │     │
+              ▼    ▼    ▼               │    │     │
+┌─────────┐  ┌────────┐  ┌──────────┐  │    │     │
+│   SWE   │─▶│   QA   │─▶│ Security │──┘    │     │
+└─────────┘  └────────┘  └──────────┘       │     │
+                │                            │     │
+                ▼                            │     │
+           ┌────────┐                        │     │
+           │ Review │────────────────────────┘     │
+           └────────┘                              │
+                │                                  │
+                ▼                                  │
+           ┌────────┐                              │
+           │   CI   │──────────────────────────────┘
+           └────────┘
+                │
+                ▼
+           ┌────────┐
+           │  Docs  │
+           └────────┘
+```
+
+**Implementation:**
+```yaml
+steps:
+  - id: "swe"
+    description: "Implement code"
+
+  - id: "qa"
+    on_success: "security"
+    on_failure: "swe"
+    failure_condition:
+      check: "test_exit_code"
+      operator: "!="
+      value: 0
+
+  - id: "security"
+    on_success: "review"
+    on_failure: "swe"
+    failure_condition:
+      check: "vulnerabilities_count"
+      operator: ">"
+      value: 0
+
+  - id: "review"
+    on_success: "ci"
+    on_failure: "swe"
+    failure_condition:
+      check: "review_approved"
+      operator: "=="
+      value: false
+
+  - id: "ci"
+    on_success: "docs"
+    on_failure: "swe"
+    failure_condition:
+      check: "ci_status"
+      operator: "!="
+      value: "passed"
+
+  - id: "docs"
+    description: "Generate documentation"
+```
+
+### Loop Prevention
+
+The state machine tracks visited phases to prevent infinite loops:
+
+```yaml
+defaults:
+  retries: 3  # Maximum retry attempts per phase
+```
+
+**Tracking example:**
+```json
+{
+  "visited_phases": ["swe", "qa", "swe", "qa", "swe"],
+  "loop_count": 2
+}
+```
+
+---
+
+## Approval Gates
+
+Approval gates pause execution for human review.
+
+### Configuration
+
+#### Global Policy
+
+```yaml
+defaults:
+  approval_policy:
+    timeout_minutes: 60
+    on_timeout: "pause"
+    escalation_to: "tech_lead"
+    escalation_after_minutes: 120
+```
+
+#### Per-Phase Policy
+
+```yaml
+- id: "review"
+  policies:
+    requires_approval: true
+```
+
+### Approval Actions
+
+| Action | Description | Effect |
+|--------|-------------|--------|
+| `approve` | Accept changes | Continue to next phase |
+| `reject` | Reject changes | Loop back to `on_failure` phase |
+| `request_changes` | Request modifications | Loop back with feedback |
+| `pause` | Pause pipeline | Stop execution until resumed |
+| `cancel` | Cancel pipeline | Stop and mark as cancelled |
+
+### Example: Review with Approval
+
+```yaml
+- id: "review"
+  description: "AI code review"
+  on_success: "mr_writer"
+  on_failure: "swe"
+  failure_condition:
+    check: "review_approved"
+    operator: "=="
+    value: false
+  policies:
+    requires_approval: true
+```
+
+**Flow:**
+1. AI reviews code, produces checklist
+2. Pipeline pauses for human approval
+3. Human reviews AI's assessment
+4. Human chooses action:
+   - **Approve** → Proceeds to `mr_writer`
+   - **Reject** → Loops back to `swe` with feedback
+   - **Pause** → Stops until manually resumed
+   - **Cancel** → Stops pipeline
+
+### API: Submit Approval Decision
+
+```bash
+POST /api/devfactory/pipelines/{request_id}/approve/{phase_id}/
+{
+  "action": "approve",  # or "reject", "request_changes", "pause", "cancel"
+  "feedback": "Looks good, minor suggestions addressed",
+  "requested_changes": []
+}
+```
+
+### Validation Modes
+
+Control when approvals are required:
+
+| Mode | Behavior | Use Case |
+|------|----------|----------|
+| `yolo` | No approvals | Trusted automation |
+| `yolo_light` | Approve at critical gates only | Fast iteration |
+| `validation` | Approve at all gates | High-stakes changes |
+
+```yaml
+defaults:
+  validation_mode: "yolo_light"
+
+steps:
+  - id: "architecture"
+    policies:
+      requires_approval: true  # Always requires approval
+
+  - id: "swe"
+    policies:
+      requires_approval: false  # Never requires approval
+
+  - id: "review"
+    # Follows validation_mode
+```
+
+---
+
+## Complete Template Examples
+
+### Example 1: Simple Feature (feature-simple.yaml)
+
+```yaml
+name: "feature-simple"
+description: "Fast lane workflow for simple features"
+
+defaults:
+  validation_mode: "yolo_light"
+  retries: 2
+
+steps:
+  - id: "intake"
+    description: "Clarify requirements"
+
+  - id: "plan"
+    description: "Create implementation plan"
+
+  - id: "swe"
+    description: "Implement code changes"
+
+  - id: "qa"
+    description: "Run tests"
+    on_success: "review"
+    on_failure: "swe"
+    failure_condition:
+      check: "test_exit_code"
+      operator: "!="
+      value: 0
+
+  - id: "review"
+    description: "Code review"
+    on_success: "mr_writer"
+    on_failure: "swe"
+    failure_condition:
+      check: "review_approved"
+      operator: "=="
+      value: false
+    policies:
+      requires_approval: true
+
+  - id: "mr_writer"
+    description: "Create merge request"
+    policies:
+      requires_approval: true
+```
+
+**Flow diagram:**
+```
+intake → plan → swe ⇄ qa → review ⇄ mr_writer
+                 ↑_____↓       ↑
+                (tests fail)   |
+                            (review rejected)
+```
+
+### Example 2: Bugfix (bugfix.yaml)
+
+```yaml
+name: "bugfix"
+description: "Optimized workflow for bug fixes"
+
+defaults:
+  validation_mode: "yolo_light"
+  retries: 3
+  timeout_minutes: 20
+
+steps:
+  - id: "intake"
+    description: "Understand the bug"
+
+  - id: "swe"
+    description: "Implement bug fix"
+
+  - id: "qa"
+    description: "Verify fix"
+    on_success: "review"
+    on_failure: "swe"
+    failure_condition:
+      check: "test_exit_code"
+      operator: "!="
+      value: 0
+
+  - id: "review"
+    description: "Code review"
+    on_success: "mr_writer"
+    on_failure: "swe"
+    failure_condition:
+      check: "review_approved"
+      operator: "=="
+      value: false
+
+  - id: "mr_writer"
+    description: "Create MR"
+```
+
+### Example 3: Full Pipeline (feature-full.yaml)
+
+Complete workflow demonstrating ALL state machine capabilities:
+
+```yaml
+name: "feature-full"
+description: "Complete workflow with all state machine features"
+
+defaults:
+  validation_mode: "validation"
+  retries: 3
+  timeout_minutes: 60
+
+steps:
+  # Discovery phase with conditional skip
+  - id: "discovery"
+    description: "Assess feature viability"
+    on_success: "intake"
+    on_failure: "abort"
+    failure_condition:
+      check: "discovery_recommendation"
+      operator: "=="
+      value: "reject"
+    outputs:
+      - path: ".astraforge/steps/00-discovery/discovery_decision.yaml"
+
+  - id: "intake"
+    description: "Clarify requirements"
+
+  - id: "architecture"
+    description: "Design solution"
+    policies:
+      requires_approval: true
+
+  - id: "plan"
+    description: "Create implementation plan"
+
+  # SWE with multiple retry loops
+  - id: "swe"
+    description: "Implement code changes"
+
+  # QA → SWE loop (test failures)
+  - id: "qa"
+    description: "Run comprehensive tests"
+    on_success: "security"
+    on_failure: "swe"
+    failure_condition:
+      check: "test_exit_code"
+      operator: "!="
+      value: 0
+
+  # Security → SWE loop (vulnerabilities)
+  - id: "security"
+    description: "Security scan"
+    on_success: "review"
+    on_failure: "swe"
+    failure_condition:
+      check: "vulnerabilities_count"
+      operator: ">"
+      value: 0
+    outputs:
+      - path: ".astraforge/steps/06-security/sast_report.json"
+
+  # Review → SWE loop (code quality)
+  - id: "review"
+    description: "Code review"
+    on_success: "ci"
+    on_failure: "swe"
+    failure_condition:
+      check: "review_approved"
+      operator: "=="
+      value: false
+    policies:
+      requires_approval: true
+    outputs:
+      - path: ".astraforge/steps/07-review/checklist.yaml"
+
+  # CI → SWE loop (build failures)
+  - id: "ci"
+    description: "Run CI pipeline"
+    on_success: "docs"
+    on_failure: "swe"
+    failure_condition:
+      check: "ci_status"
+      operator: "!="
+      value: "passed"
+    outputs:
+      - path: ".astraforge/steps/08-ci/ci_report.json"
+
+  - id: "docs"
+    description: "Generate documentation"
+
+  - id: "performance"
+    description: "Performance testing"
+    optional: true
+    skip_if: "no_performance_requirements"
+
+  - id: "mr_writer"
+    description: "Create merge request"
+    policies:
+      requires_approval: true
+
+  # Abort phase (only reached if discovery rejects)
+  - id: "abort"
+    description: "Document rejection"
+```
+
+**Flow diagram:**
+```
+discovery ─(reject)─→ abort
+    │
+ (proceed)
+    ↓
+  intake → architecture → plan
+                            ↓
+          ┌────────────── swe ←──────────┐
+          │                 ↓            │
+          │                qa            │
+          │                 ↓            │
+          │             security         │
+          │                 ↓            │
+          │              review          │
+          │                 ↓            │
+          │                ci            │
+          └─────────────────┘            │
+                            ↓            │
+                         docs            │
+                            ↓            │
+                      performance        │
+                            ↓            │
+                        mr_writer        │
+                                         │
+          (any failure loops back) ──────┘
+```
+
+---
+
+## Best Practices
+
+### 1. Define Clear Exit Criteria
+
+Each phase should have well-defined success/failure conditions:
+
+```yaml
+- id: "qa"
+  outputs:
+    - path: ".astraforge/steps/qa/test_report.txt"
+  failure_condition:
+    check: "test_exit_code"
+    operator: "!="
+    value: 0
+```
+
+### 2. Use Structured Artifacts
+
+Use YAML/JSON for machine-readable outputs:
+
+```yaml
+outputs:
+  - path: ".astraforge/steps/security/sast_report.json"
+    schema: "sast_report"
+```
+
+### 3. Limit Retry Depth
+
+Prevent infinite loops with retry limits:
+
+```yaml
+defaults:
+  retries: 3  # Max 3 attempts per phase
+```
+
+### 4. Approval at Critical Points
+
+Require human review before irreversible actions:
+
+```yaml
+- id: "review"
+  policies:
+    requires_approval: true
+
+- id: "mr_writer"
+  policies:
+    auto_publish_mr: false
+    requires_approval: true
+```
+
+### 5. Track Visited Phases
+
+Monitor loop behavior in pipeline metadata:
+
+```json
+{
+  "visited_phases": ["swe", "qa", "swe", "qa", "review"],
+  "loop_count": 2
+}
+```
+
+---
+
+## Artifact Schema Reference
+
+### Discovery Decision Schema
+
+```yaml
+# .astraforge/steps/00-discovery/discovery_decision.yaml
+recommendation: "proceed"  # or "reject"
+reasoning: "Feature aligns with roadmap"
+estimated_effort_hours: 40
+risk_level: "medium"
+```
+
+### Review Checklist Schema
+
+```yaml
+# .astraforge/steps/review/checklist.yaml
+approved: true
+score: 85
+criteria:
+  code_quality: "pass"
+  test_coverage: "pass"
+  security: "pass"
+issues:
+  - "Minor: Variable naming could be improved"
+```
+
+### SAST Report Schema
+
+```json
+// .astraforge/steps/security/sast_report.json
+{
+  "status": "passed",
+  "vulnerabilities": [],
+  "scan_date": "2025-01-31T10:00:00Z"
+}
+```
+
+### CI Report Schema
+
+```json
+// .astraforge/steps/ci/ci_report.json
+{
+  "status": "passed",
+  "build": {"passed": true, "duration_seconds": 45},
+  "lint": {"passed": true, "warnings": 2}
+}
+```
+
+---
+
+## API Reference
+
+### Get Pipeline Status
+
+```bash
+GET /api/devfactory/pipelines/{request_id}/
+```
+
+**Response includes:**
+- Current phase and status
+- All visited phases
+- Approval gate status
+- Artifacts per phase
+- Workflow definition with transitions
+
+### Submit Approval Decision
+
+```bash
+POST /api/devfactory/pipelines/{request_id}/approve/{phase_id}/
+{
+  "action": "approve",
+  "feedback": "Optional feedback",
+  "requested_changes": []
+}
+```
+
+### Pause Pipeline
+
+```bash
+POST /api/devfactory/pipelines/{request_id}/pause/
+```
+
+### Resume Pipeline
+
+```bash
+POST /api/devfactory/pipelines/{request_id}/run/
+```
+
+### Cancel Pipeline
+
+```bash
+POST /api/devfactory/pipelines/{request_id}/cancel/
+{
+  "reason": "Requirements changed",
+  "rollback_uncommitted_changes": true
+}
+```
+
+---
+
+## See Also
+
+- [DevFactory Overview](/devfactory) - Main DevFactory documentation
+- [API Reference](/api-reference) - Complete API documentation
+- [Configuration](/configuration) - Environment setup

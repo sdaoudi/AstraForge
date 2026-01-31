@@ -98,8 +98,8 @@ function getStatusColors(status: PhaseStatus) {
   }
 }
 
-export const PhaseNode = memo(({ data }: NodeProps<PhaseNodeData>) => {
-  const { phase, executionCount, isCurrent, onPhaseClick } = data;
+export const PhaseNode = memo(({ data }: NodeProps) => {
+  const { phase, executionCount, isCurrent, onPhaseClick } = data as unknown as PhaseNodeData;
   const colors = getStatusColors(phase.status);
 
   const handleClick = () => {
@@ -118,7 +118,20 @@ export const PhaseNode = memo(({ data }: NodeProps<PhaseNodeData>) => {
 
   return (
     <>
-      <Handle type="target" position={Position.Left} className="!bg-gray-500 !border-gray-400" />
+      {/* Top handle for incoming connections */}
+      <Handle
+        type="target"
+        position={Position.Top}
+        className="!bg-gray-500 !border-gray-400"
+      />
+
+      {/* Left handle for retry/failure loop connections */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="target-left"
+        className="!bg-red-500 !border-red-400 !opacity-0"
+      />
 
       <div
         className={cn(
@@ -194,10 +207,19 @@ export const PhaseNode = memo(({ data }: NodeProps<PhaseNodeData>) => {
         )}
       </div>
 
+      {/* Bottom handle for outgoing connections */}
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        className="!bg-gray-500 !border-gray-400"
+      />
+
+      {/* Right handle for retry/failure loop connections */}
       <Handle
         type="source"
         position={Position.Right}
-        className="!bg-gray-500 !border-gray-400"
+        id="source-right"
+        className="!bg-red-500 !border-red-400 !opacity-0"
       />
     </>
   );

@@ -1,0 +1,496 @@
+# V1: Full workflow template demonstrating ALL state machine capabilities
+version: "0.1"
+name: "feature-full"
+description: "Complete workflow showcasing all state machine transitions and capabilities"
+
+defaults:
+  validation_mode: "validation"   # Full validation mode
+  retries: 3
+  timeout_minutes: 60
+  checkpoint_on_success: true
+
+  approval_policy:
+    timeout_minutes: 120
+    on_timeout: "pause"
+    escalation_to: "tech_lead"
+    escalation_after_minutes: 180
+
+  runtime: "codex"
+  model: "gpt-5.2"
+  provider: "azure"
+  reasoning_effort: "high"
+
+steps:
+  # ============================================================================
+  # Phase 1: Discovery - Determine if feature is needed
+  # ============================================================================
+  - id: "discovery"
+    agent: "discovery-agent"
+    description: "Analyze feature request and determine recommendation"
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+
+    # State machine: Can skip entire pipeline if not needed
+    on_success: "intake"
+    on_failure: "abort"
+    failure_condition:
+      check: "discovery_recommendation"
+      operator: "=="
+      value: "reject"
+
+    inputs:
+      - type: "user_prompt"
+        as: "feature_request.md"
+      - type: "uploaded_files"
+        optional: true
+      - type: "codebase"
+        include: ["README.md", "ARCHITECTURE.md", "CHANGELOG.md"]
+        optional: true
+    outputs:
+      - path: ".astraforge/steps/00-discovery/analysis.md"
+      - path: ".astraforge/steps/00-discovery/discovery_decision.yaml"
+        schema: "discovery_decision"
+      - path: ".astraforge/steps/00-discovery/cost_estimate.json"
+    capabilities:
+      mcp: ["filesystem"]
+      skills: ["strategic_analysis", "feasibility_assessment", "cost_estimation"]
+    policies:
+      requires_approval: false
+      max_tokens: 6000
+
+  # ============================================================================
+  # Phase 2: Intake - Clarify requirements
+  # ============================================================================
+  - id: "intake"
+    agent: "intake-agent"
+    description: "Clarify user intent and gather detailed requirements"
+    depends_on: ["discovery"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+    inputs:
+      - from_step: "discovery"
+        path: ".astraforge/steps/00-discovery/analysis.md"
+      - type: "user_prompt"
+        as: "prompt.md"
+      - type: "uploaded_files"
+        optional: true
+    outputs:
+      - path: ".astraforge/steps/01-intake/output.json"
+      - path: ".astraforge/steps/01-intake/spec.md"
+      - path: ".astraforge/steps/01-intake/requirements.yaml"
+        schema: "requirements"
+      - path: ".astraforge/steps/01-intake/user_stories.md"
+    capabilities:
+      mcp: ["filesystem"]
+      skills: ["clarification", "requirements_elicitation", "user_story_writing"]
+    policies:
+      requires_approval: false
+      critical_write: false
+      max_tokens: 5000
+
+  # ============================================================================
+  # Phase 3: Architecture - Design solution
+  # ============================================================================
+  - id: "architecture"
+    agent: "architect-agent"
+    description: "Design technical architecture and component structure"
+    depends_on: ["intake"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+    inputs:
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/spec.md"
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/requirements.yaml"
+      - type: "codebase"
+        include:
+          - "**/*.py"
+          - "**/*.ts"
+          - "**/*.tsx"
+          - "**/*.js"
+          - "**/package.json"
+          - "**/pyproject.toml"
+          - "**/requirements.txt"
+    outputs:
+      - path: ".astraforge/steps/02-architecture/architecture.md"
+      - path: ".astraforge/steps/02-architecture/component_diagram.mermaid"
+      - path: ".astraforge/steps/02-architecture/database_schema.sql"
+        optional: true
+      - path: ".astraforge/steps/02-architecture/api_contracts.yaml"
+    capabilities:
+      mcp: ["filesystem"]
+      skills: ["system_design", "architecture", "database_design", "api_design"]
+    policies:
+      requires_approval: true   # Human approval for architecture
+      max_tokens: 8000
+
+  # ============================================================================
+  # Phase 4: Plan - Break down into implementation tasks
+  # ============================================================================
+  - id: "plan"
+    agent: "plan-agent"
+    description: "Create detailed implementation plan with tasks"
+    depends_on: ["architecture"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+    inputs:
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/spec.md"
+      - from_step: "architecture"
+        path: ".astraforge/steps/02-architecture/architecture.md"
+      - type: "codebase"
+        include: ["README.md", "package.json", "tsconfig.json", "pyproject.toml"]
+        optional: true
+    outputs:
+      - path: ".astraforge/steps/03-plan/tasks.yaml"
+      - path: ".astraforge/steps/03-plan/implementation_plan.md"
+      - path: ".astraforge/steps/03-plan/test_strategy.md"
+      - path: ".astraforge/steps/03-plan/rollout_strategy.md"
+    capabilities:
+      mcp: ["filesystem"]
+      skills: ["task_breakdown", "estimation", "test_planning"]
+    policies:
+      requires_approval: false
+
+  # ============================================================================
+  # Phase 5: SWE - Implement code changes
+  # ============================================================================
+  - id: "swe"
+    agent: "swe-agent"
+    description: "Implement code changes with comprehensive tests"
+    depends_on: ["plan"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+    inputs:
+      - from_step: "plan"
+        path: ".astraforge/steps/03-plan/tasks.yaml"
+      - from_step: "architecture"
+        path: ".astraforge/steps/02-architecture/architecture.md"
+      - type: "codebase"
+        include: ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx"]
+    outputs:
+      - path: ".astraforge/steps/04-swe/implementation.md"
+      - path: ".astraforge/steps/04-swe/code_changes.diff"
+      - path: ".astraforge/steps/04-swe/test_coverage.txt"
+      - type: "code_modifications"
+        in_workspace: true
+    capabilities:
+      mcp: ["filesystem", "git", "shell"]
+      skills: ["clean_code", "test_writing", "refactoring", "tdd"]
+    policies:
+      critical_write: true
+      run_tests_before_complete: true
+      max_iterations: 5
+
+  # ============================================================================
+  # Phase 6: QA - Test the implementation
+  # ============================================================================
+  - id: "qa"
+    agent: "qa-agent"
+    description: "Run comprehensive tests and validate implementation"
+    depends_on: ["swe"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+
+    # State machine: Loop back to SWE if tests fail
+    on_success: "security"
+    on_failure: "swe"
+    failure_condition:
+      check: "test_exit_code"
+      operator: "!="
+      value: 0
+
+    inputs:
+      - from_step: "swe"
+        path: ".astraforge/steps/04-swe/code_changes.diff"
+      - from_step: "plan"
+        path: ".astraforge/steps/03-plan/test_strategy.md"
+      - type: "codebase"
+        include: ["**/*.py", "**/*.ts", "**/*.test.*", "**/*.spec.*"]
+    outputs:
+      - path: ".astraforge/steps/05-qa/test_report.txt"
+      - path: ".astraforge/steps/05-qa/coverage_report.txt"
+      - path: ".astraforge/steps/05-qa/performance_report.json"
+        optional: true
+      - path: ".astraforge/steps/05-qa/integration_tests.md"
+    capabilities:
+      mcp: ["filesystem", "shell"]
+      skills: ["test_generation", "testing", "integration_testing", "performance_testing"]
+    policies:
+      commands:
+        test: "make test"
+        coverage: "make coverage"
+        integration: "make integration-test"
+      min_coverage_percent: 80
+
+  # ============================================================================
+  # Phase 7: Security - SAST scan
+  # ============================================================================
+  - id: "security"
+    agent: "security-agent"
+    description: "Run security scans and vulnerability analysis"
+    depends_on: ["qa"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+
+    # State machine: Loop back to SWE if vulnerabilities found
+    on_success: "review"
+    on_failure: "swe"
+    failure_condition:
+      check: "vulnerabilities_count"
+      operator: ">"
+      value: 0
+
+    inputs:
+      - type: "git_diff"
+      - from_step: "swe"
+        path: ".astraforge/steps/04-swe/code_changes.diff"
+      - type: "codebase"
+        include: ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.js"]
+    outputs:
+      - path: ".astraforge/steps/06-security/sast_report.json"
+        schema: "sast_report"
+      - path: ".astraforge/steps/06-security/vulnerability_analysis.md"
+      - path: ".astraforge/steps/06-security/security_checklist.yaml"
+      - path: ".astraforge/steps/06-security/dependency_audit.json"
+        optional: true
+    capabilities:
+      mcp: ["filesystem", "shell"]
+      skills: ["security_analysis", "vulnerability_scanning", "dependency_audit"]
+    policies:
+      commands:
+        sast: "make security-scan"
+        dependency_check: "make dependency-audit"
+      max_critical_vulnerabilities: 0
+      max_high_vulnerabilities: 0
+
+  # ============================================================================
+  # Phase 8: Review - Code review with AI
+  # ============================================================================
+  - id: "review"
+    agent: "review-agent"
+    description: "Review code quality, standards, and architecture compliance"
+    depends_on: ["security"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+
+    # State machine: Loop back to SWE if review rejected
+    on_success: "ci"
+    on_failure: "swe"
+    failure_condition:
+      check: "review_approved"
+      operator: "=="
+      value: false
+
+    inputs:
+      - type: "git_diff"
+      - from_step: "architecture"
+        path: ".astraforge/steps/02-architecture/architecture.md"
+      - from_step: "plan"
+        path: ".astraforge/steps/03-plan/implementation_plan.md"
+      - from_step: "qa"
+        path: ".astraforge/steps/05-qa/test_report.txt"
+      - from_step: "security"
+        path: ".astraforge/steps/06-security/sast_report.json"
+    outputs:
+      - path: ".astraforge/steps/07-review/review_comments.md"
+      - path: ".astraforge/steps/07-review/checklist.yaml"
+        schema: "review_checklist"
+      - path: ".astraforge/steps/07-review/code_quality_score.json"
+      - path: ".astraforge/steps/07-review/refactoring_suggestions.md"
+        optional: true
+    capabilities:
+      mcp: ["filesystem", "git"]
+      skills: ["code_review", "best_practices", "design_patterns", "readability"]
+    policies:
+      requires_approval: true   # Human approval required before CI
+      review_criteria:
+        - "code_quality"
+        - "test_coverage"
+        - "security"
+        - "performance"
+        - "maintainability"
+        - "documentation"
+
+  # ============================================================================
+  # Phase 9: CI - Run full CI pipeline
+  # ============================================================================
+  - id: "ci"
+    agent: "ci-agent"
+    description: "Run full CI pipeline with all checks"
+    depends_on: ["review"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+
+    # State machine: Loop back to SWE if CI fails
+    on_success: "docs"
+    on_failure: "swe"
+    failure_condition:
+      check: "ci_status"
+      operator: "!="
+      value: "passed"
+
+    inputs:
+      - type: "git_diff"
+      - from_step: "plan"
+        path: ".astraforge/steps/03-plan/implementation_plan.md"
+    outputs:
+      - path: ".astraforge/steps/08-ci/ci_report.json"
+        schema: "ci_report"
+      - path: ".astraforge/steps/08-ci/build_log.txt"
+      - path: ".astraforge/steps/08-ci/lint_results.txt"
+      - path: ".astraforge/steps/08-ci/type_check_results.txt"
+        optional: true
+    capabilities:
+      mcp: ["filesystem", "shell", "git"]
+      skills: ["ci_cd", "build_automation", "linting"]
+    policies:
+      commands:
+        build: "make build"
+        lint: "make lint"
+        type_check: "make type-check"
+        all: "make ci"
+      fail_on_warnings: true
+
+  # ============================================================================
+  # Phase 10: Docs - Generate documentation
+  # ============================================================================
+  - id: "docs"
+    agent: "docs-agent"
+    description: "Generate comprehensive documentation"
+    depends_on: ["ci"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+    inputs:
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/spec.md"
+      - from_step: "architecture"
+        path: ".astraforge/steps/02-architecture/architecture.md"
+      - from_step: "swe"
+        path: ".astraforge/steps/04-swe/code_changes.diff"
+      - type: "git_diff"
+      - type: "codebase"
+        include: ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.js"]
+    outputs:
+      - path: ".astraforge/steps/09-docs/api_documentation.md"
+      - path: ".astraforge/steps/09-docs/user_guide.md"
+      - path: ".astraforge/steps/09-docs/developer_guide.md"
+      - path: ".astraforge/steps/09-docs/changelog_entry.md"
+      - path: ".astraforge/steps/09-docs/migration_guide.md"
+        optional: true
+    capabilities:
+      mcp: ["filesystem", "git"]
+      skills: ["technical_writing", "api_documentation", "tutorial_writing"]
+    policies:
+      update_changelog: true
+      generate_api_docs: true
+      generate_diagrams: true
+
+  # ============================================================================
+  # Phase 11: Performance - Performance testing (Optional)
+  # ============================================================================
+  - id: "performance"
+    agent: "performance-agent"
+    description: "Run performance benchmarks and load testing"
+    depends_on: ["docs"]
+    optional: true
+    skip_if: "no_performance_requirements"
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+    inputs:
+      - from_step: "plan"
+        path: ".astraforge/steps/03-plan/implementation_plan.md"
+      - from_step: "qa"
+        path: ".astraforge/steps/05-qa/performance_report.json"
+        optional: true
+      - type: "codebase"
+        include: ["**/*.py", "**/*.ts"]
+    outputs:
+      - path: ".astraforge/steps/10-performance/benchmark_results.json"
+      - path: ".astraforge/steps/10-performance/load_test_report.md"
+      - path: ".astraforge/steps/10-performance/profiling_data.json"
+      - path: ".astraforge/steps/10-performance/optimization_suggestions.md"
+    capabilities:
+      mcp: ["filesystem", "shell"]
+      skills: ["performance_testing", "benchmarking", "profiling", "optimization"]
+    policies:
+      commands:
+        benchmark: "make benchmark"
+        load_test: "make load-test"
+        profile: "make profile"
+
+  # ============================================================================
+  # Phase 12: MR Writer - Create merge request
+  # ============================================================================
+  - id: "mr_writer"
+    agent: "mr-writer-agent"
+    description: "Generate comprehensive merge request description"
+    depends_on: ["docs"]
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+    inputs:
+      - type: "git_diff"
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/spec.md"
+      - from_step: "architecture"
+        path: ".astraforge/steps/02-architecture/architecture.md"
+      - from_step: "qa"
+        path: ".astraforge/steps/05-qa/test_report.txt"
+      - from_step: "security"
+        path: ".astraforge/steps/06-security/sast_report.json"
+      - from_step: "review"
+        path: ".astraforge/steps/07-review/review_comments.md"
+      - from_step: "docs"
+        path: ".astraforge/steps/09-docs/changelog_entry.md"
+      - from_step: "performance"
+        path: ".astraforge/steps/10-performance/benchmark_results.json"
+        optional: true
+    outputs:
+      - path: ".astraforge/steps/99-mr/mr_description.md"
+      - path: ".astraforge/steps/99-mr/release_notes.md"
+      - path: ".astraforge/steps/99-mr/testing_instructions.md"
+      - path: ".astraforge/steps/99-mr/rollback_plan.md"
+      - path: ".astraforge/steps/99-mr/deployment_checklist.yaml"
+    capabilities:
+      mcp: ["filesystem", "git"]
+      skills: ["technical_writing", "release_management"]
+    policies:
+      auto_publish_mr: false   # Require user approval before creating MR
+      requires_approval: true
+      include_metrics: true
+      include_screenshots: true
+
+  # ============================================================================
+  # Abort phase - Only reached if discovery recommends rejection
+  # ============================================================================
+  - id: "abort"
+    agent: "abort-agent"
+    description: "Document why feature was rejected"
+    runtime: "codex"
+    model: "gpt-5.2"
+    provider: "azure"
+    inputs:
+      - from_step: "discovery"
+        path: ".astraforge/steps/00-discovery/analysis.md"
+      - from_step: "discovery"
+        path: ".astraforge/steps/00-discovery/discovery_decision.yaml"
+    outputs:
+      - path: ".astraforge/steps/abort/rejection_summary.md"
+      - path: ".astraforge/steps/abort/alternative_recommendations.md"
+    capabilities:
+      mcp: ["filesystem"]
+      skills: ["technical_writing", "stakeholder_communication"]
+    policies:
+      requires_approval: false

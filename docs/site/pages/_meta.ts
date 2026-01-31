@@ -11,6 +11,7 @@ const meta = {
   },
   'astra-control': 'Astra Control',
   devfactory: 'DevFactory',
+  'devfactory-state-machine': 'DevFactory State Machine',
 
   // Sandbox
   '-- Sandbox': {
