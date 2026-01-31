@@ -1,0 +1,158 @@
+# V1: Codex-only. Additional agents (Claude Code, Gemini, Aider) available in V1.1+
+version: "0.1"
+name: "bugfix"
+description: "Optimized workflow for bug fixes - faster turnaround"
+
+defaults:
+  validation_mode: "yolo_light"
+  retries: 3  # More retries for bugfixes (might need iterations)
+  timeout_minutes: 20
+  checkpoint_on_success: true
+
+  approval_policy:
+    timeout_minutes: 30  # Shorter timeout for urgent fixes
+    on_timeout: "auto_approve"  # Auto-approve after timeout for fast turnaround
+    escalation_after_minutes: 60
+
+  runtime: "codex"
+  model: "gpt-4"
+  provider: "openai"
+
+steps:
+  # Phase 1: Intake - Understand the bug
+  - id: "intake"
+    agent: "intake-agent"
+    description: "Clarify bug symptoms and expected behavior"
+    runtime: "codex"
+    model: "gpt-4"
+    provider: "openai"
+    inputs:
+      - type: "user_prompt"
+        as: "bug_report.md"
+      - type: "uploaded_files"
+        optional: true
+    outputs:
+      - path: ".astraforge/steps/01-intake/bug_analysis.md"
+      - path: ".astraforge/steps/01-intake/reproduction_steps.md"
+    capabilities:
+      mcp: ["filesystem"]
+      skills: ["clarification", "root_cause_analysis"]
+    policies:
+      requires_approval: false
+      max_tokens: 3000
+
+  # Phase 2: SWE - Fix the bug
+  - id: "swe"
+    agent: "swe-agent"
+    description: "Implement bug fix with regression tests"
+    depends_on: ["intake"]
+    runtime: "codex"
+    model: "gpt-4o"
+    provider: "openai"
+    inputs:
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/bug_analysis.md"
+      - type: "codebase"
+        include: ["**/*.py", "**/*.ts", "**/*.tsx", "**/*.js"]
+    outputs:
+      - path: ".astraforge/steps/02-swe/bugfix_implementation.md"
+      - path: ".astraforge/steps/02-swe/code_changes.diff"
+      - type: "code_modifications"
+        in_workspace: true
+    capabilities:
+      mcp: ["filesystem", "git", "shell"]
+      skills: ["debugging", "test_writing", "clean_code"]
+    policies:
+      critical_write: true
+      run_tests_before_complete: true
+
+  # Phase 3: QA - Validate the fix
+  - id: "qa"
+    agent: "qa-agent"
+    description: "Verify bug is fixed and no regressions"
+    depends_on: ["swe"]
+    runtime: "codex"
+    model: "gpt-4"
+    provider: "openai"
+
+    # Loop back to SWE if tests fail
+    on_success: "review"
+    on_failure: "swe"
+    failure_condition:
+      check: "test_exit_code"
+      operator: "!="
+      value: 0
+
+    inputs:
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/reproduction_steps.md"
+      - from_step: "swe"
+        path: ".astraforge/steps/02-swe/code_changes.diff"
+      - type: "codebase"
+        include: ["**/*.py", "**/*.ts"]
+    outputs:
+      - path: ".astraforge/steps/03-qa/test_report.txt"
+      - path: ".astraforge/steps/03-qa/regression_tests.md"
+    capabilities:
+      mcp: ["filesystem", "shell"]
+      skills: ["testing", "regression_testing"]
+    policies:
+      commands:
+        test: "make test"
+        verify: "make verify"
+
+  # Phase 4: Review - Quick code review
+  - id: "review"
+    agent: "review-agent"
+    description: "Review bugfix for quality and safety"
+    depends_on: ["qa"]
+    runtime: "codex"
+    model: "gpt-4o"
+    provider: "openai"
+
+    # Loop back if issues found
+    on_success: "mr_writer"
+    on_failure: "swe"
+    failure_condition:
+      check: "review_approved"
+      operator: "=="
+      value: false
+
+    inputs:
+      - type: "git_diff"
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/bug_analysis.md"
+      - from_step: "qa"
+        path: ".astraforge/steps/03-qa/test_report.txt"
+    outputs:
+      - path: ".astraforge/steps/04-review/review_comments.md"
+      - path: ".astraforge/steps/04-review/checklist.yaml"
+    capabilities:
+      mcp: ["filesystem", "git"]
+      skills: ["code_review"]
+    policies:
+      requires_approval: true   # Human approval before MR
+
+  # Phase 5: MR Writer - Create merge request
+  - id: "mr_writer"
+    agent: "mr-writer-agent"
+    description: "Generate merge request with bugfix details"
+    depends_on: ["review"]
+    runtime: "codex"
+    model: "gpt-4"
+    provider: "openai"
+    inputs:
+      - type: "git_diff"
+      - from_step: "intake"
+        path: ".astraforge/steps/01-intake/bug_analysis.md"
+      - from_step: "qa"
+        path: ".astraforge/steps/03-qa/test_report.txt"
+    outputs:
+      - path: ".astraforge/steps/99-mr/mr_description.md"
+      - path: ".astraforge/steps/99-mr/bugfix_notes.md"
+    capabilities:
+      mcp: ["filesystem", "git"]
+      skills: ["technical_writing"]
+    policies:
+      auto_publish_mr: false
+      requires_approval: true

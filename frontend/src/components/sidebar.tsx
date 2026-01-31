@@ -5,6 +5,7 @@ import {
   BarChart3,
   Brain,
   Check,
+  Cog,
   History,
   Inbox,
   Infinity,
@@ -178,10 +179,21 @@ const navSections = [
     ]
   },
   {
-    title: "Agents",
+    title: "Development",
     items: [
       { to: "/app/requests", label: "Software Engineer", icon: Inbox },
-      { to: "/app/deep-sandbox", label: "Deep Agent Sandbox", icon: Brain },
+      { to: "/app/dev-factory", label: "DevFactory", icon: Cog }
+    ]
+  },
+  {
+    title: "External Agents",
+    items: [
+      { to: "/app/deep-sandbox", label: "Deep Agent Sandbox", icon: Brain }
+    ]
+  },
+  {
+    title: "AstraForge Agent",
+    items: [
       { to: "/app/computer-use", label: "Browser Use", icon: MousePointerClick },
       { to: "/app/astra-control", label: "Astra Control", icon: Sparkles }
     ]

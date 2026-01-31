@@ -790,3 +790,154 @@ export async function createSandboxSnapshot(sessionId: string, label: string) {
   );
   return response.data;
 }
+
+// ============================================================================
+// DevFactory API Functions
+// ============================================================================
+
+import type {
+  PipelinesResponse,
+  Pipeline,
+  PipelineSummary,
+  CreatePipelineInput,
+  ApprovalDecision,
+  WorkflowTemplate,
+  PipelineDiff,
+  PipelineMetrics,
+  Artifact
+} from "@/features/devfactory/types";
+
+/**
+ * Fetch list of all pipelines with optional filters
+ */
+export async function fetchDevFactoryPipelines(filters?: {
+  status?: string;
+  workflow_template?: string;
+  page?: number;
+  page_size?: number;
+}): Promise<PipelinesResponse> {
+  const response = await apiClient.get<PipelinesResponse>("/devfactory/pipelines/", {
+    params: filters
+  });
+  return response.data;
+}
+
+/**
+ * Fetch detailed information about a specific pipeline
+ */
+export async function fetchDevFactoryPipeline(requestId: string): Promise<{ summary: PipelineSummary; pipeline: Pipeline }> {
+  const response = await apiClient.get<{ summary: PipelineSummary; pipeline: Pipeline }>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/`
+  );
+  return response.data;
+}
+
+/**
+ * Create a new DevFactory pipeline
+ */
+export async function createDevFactoryPipeline(input: CreatePipelineInput): Promise<{ request_id: string; status: string }> {
+  await ensureCsrfToken();
+
+  const response = await apiClient.post<{ request_id: string; status: string }>(
+    "/devfactory/pipelines/",
+    {
+      workflow_template: input.workflow_template,
+      prompt: input.prompt,
+      validation_mode: input.validation_mode.toLowerCase(), // Backend expects lowercase (yolo, yolo_light, validation)
+      project_repository: input.project_repository,
+      project_branch: input.project_branch,
+      attachments: [] // TODO: File upload support to be added in V1.1
+    }
+  );
+  return response.data;
+}
+
+/**
+ * Approve or reject a phase in a pipeline
+ */
+export async function approveDevFactoryPhase(
+  requestId: string,
+  phaseId: string,
+  decision: ApprovalDecision
+): Promise<{ status: string; message: string }> {
+  await ensureCsrfToken();
+  const response = await apiClient.post<{ status: string; message: string }>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/approve/${encodeURIComponent(phaseId)}/`,
+    decision
+  );
+  return response.data;
+}
+
+/**
+ * Pause a running pipeline
+ */
+export async function pauseDevFactoryPipeline(requestId: string): Promise<{ status: string }> {
+  await ensureCsrfToken();
+  const response = await apiClient.post<{ status: string }>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/pause/`,
+    {}
+  );
+  return response.data;
+}
+
+/**
+ * Resume a paused pipeline
+ */
+export async function resumeDevFactoryPipeline(requestId: string): Promise<{ status: string }> {
+  await ensureCsrfToken();
+  const response = await apiClient.post<{ status: string }>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/run/`,
+    {}
+  );
+  return response.data;
+}
+
+/**
+ * Cancel a pipeline
+ */
+export async function cancelDevFactoryPipeline(requestId: string, reason?: string): Promise<{ status: string }> {
+  await ensureCsrfToken();
+  const response = await apiClient.post<{ status: string }>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/cancel/`,
+    { reason }
+  );
+  return response.data;
+}
+
+/**
+ * Fetch all workflow templates
+ */
+export async function fetchDevFactoryWorkflows(): Promise<WorkflowTemplate[]> {
+  const response = await apiClient.get<WorkflowTemplate[]>("/devfactory/workflows/");
+  return response.data;
+}
+
+/**
+ * Fetch artifacts for a pipeline
+ */
+export async function fetchDevFactoryArtifacts(requestId: string): Promise<{ artifacts: Artifact[] }> {
+  const response = await apiClient.get<{ artifacts: Artifact[] }>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/artifacts/`
+  );
+  return response.data;
+}
+
+/**
+ * Fetch git diff for a pipeline
+ */
+export async function fetchDevFactoryDiff(requestId: string): Promise<PipelineDiff> {
+  const response = await apiClient.get<PipelineDiff>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/diff/`
+  );
+  return response.data;
+}
+
+/**
+ * Fetch metrics for a pipeline
+ */
+export async function fetchDevFactoryMetrics(requestId: string): Promise<PipelineMetrics> {
+  const response = await apiClient.get<PipelineMetrics>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/metrics/`
+  );
+  return response.data;
+}

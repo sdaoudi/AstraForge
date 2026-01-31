@@ -396,17 +396,28 @@ services:
     networks:
       - astraforge
       - astraforge-sandbox
+  docs-init:
+    image: busybox
+    command: sh -c "mkdir -p /var/www/.next && chown -R 1001:1001 /var/www/.next"
+    volumes:
+      - docs-next:/var/www/.next
+    networks:
+      - astraforge
+
   docs:
     build:
       context: ./docs/site
       dockerfile: Dockerfile.dev
-    command: sh -c "pnpm install --frozen-lockfile && pnpm dev"
+    command: pnpm dev
     ports:
       - "3000:3000"
     volumes:
-      - ./docs/site:/app
-      - docs-node-modules:/app/node_modules
-      - docs-next:/app/.next
+      - ./docs/site:/var/www
+      - docs-node-modules:/var/www/node_modules
+      - docs-next:/var/www/.next
+    depends_on:
+      docs-init:
+        condition: service_completed_successfully
     networks:
       - astraforge
 

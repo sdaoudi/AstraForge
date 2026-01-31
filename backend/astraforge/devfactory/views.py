@@ -1,0 +1,654 @@
+"""REST API views for DevFactory"""
+
+import logging
+from datetime import datetime, timezone
+from rest_framework import viewsets, status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated, AllowAny
+
+from astraforge.domain.models.request import Request, RequestPayload, RequestState
+from .models import WorkflowTemplate
+from .serializers import (
+    WorkflowTemplateSerializer,
+    PipelineStatusSerializer,
+    CreatePipelineSerializer,
+    ApprovalDecisionSerializer,
+    CancellationRequestSerializer,
+    PipelineSummarySerializer,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class WorkflowTemplateViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    API for workflow templates.
+
+    Endpoints:
+    - GET /api/devfactory/workflows/ - List available templates
+    - GET /api/devfactory/workflows/{id}/ - Get template details
+    """
+
+    queryset = WorkflowTemplate.objects.filter(is_active=True)
+    serializer_class = WorkflowTemplateSerializer
+    permission_classes = [AllowAny]
+
+    def list(self, request):
+        """List all active workflow templates"""
+        templates = self.get_queryset()
+        serializer = self.get_serializer(templates, many=True)
+        return Response(serializer.data)
+
+    def retrieve(self, request, pk=None):
+        """Get template by ID"""
+        try:
+            template = self.get_queryset().get(pk=pk)
+            serializer = self.get_serializer(template)
+            return Response(serializer.data)
+        except WorkflowTemplate.DoesNotExist:
+            return Response(
+                {"error": "Template not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+
+class PipelineViewSet(viewsets.ViewSet):
+    """
+    API for pipeline management.
+
+    Endpoints:
+    - POST /api/devfactory/pipelines/ - Create new pipeline
+    - GET /api/devfactory/pipelines/{request_id}/ - Get pipeline status
+    - POST /api/devfactory/pipelines/{request_id}/approve/{phase_id}/ - Approve phase
+    - POST /api/devfactory/pipelines/{request_id}/cancel/ - Cancel pipeline
+    """
+
+    permission_classes = [AllowAny]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # TODO: Inject repository via dependency injection
+        from astraforge.infrastructure.repositories.db import DjangoRequestRepository
+        self.repository = DjangoRequestRepository()
+
+    def list(self, request):
+        """
+        List all pipelines for the current user.
+
+        Supports filtering by status, workflow_template, and date range.
+        """
+        # TODO: Add filtering support
+        # For now, return empty list as we don't have user context
+        return Response({
+            "pipelines": [],
+            "total": 0,
+        })
+
+    def create(self, request):
+        """
+        Create new pipeline request.
+
+        Body:
+        {
+            "workflow_template": "feature-simple",
+            "prompt": "Add user authentication",
+            "validation_mode": "yolo_light",
+            "project_repository": "owner/repo",
+            "project_branch": "main",
+            "attachments": []
+        }
+        """
+        serializer = CreatePipelineSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+
+        # Look up RepositoryLink to get access token
+        from astraforge.integrations.models import RepositoryLink
+        repo_url = data["project_repository"]
+
+        # Extract repository path from URL (e.g., "https://github.com/user/repo.git" -> "user/repo")
+        repo_path = repo_url.replace("https://", "").replace("http://", "")
+        if ".git" in repo_path:
+            repo_path = repo_path.split(".git")[0]
+        # Remove domain (github.com, gitlab.com, etc.)
+        if "/" in repo_path:
+            repo_path = "/".join(repo_path.split("/")[1:])
+
+        # Find matching RepositoryLink by user and repository path
+        repo_link = None
+        try:
+            repo_link = RepositoryLink.objects.filter(
+                user=request.user,
+                repository__icontains=repo_path
+            ).first()
+        except Exception as e:
+            logger.warning(f"Could not find RepositoryLink for {repo_path}: {e}")
+
+        # Build project metadata with access token if available
+        project_metadata = {
+            "repository": data["project_repository"],
+            "branch": data.get("project_branch", "main"),
+        }
+
+        if repo_link:
+            project_metadata["access_token"] = repo_link.access_token
+            project_metadata["provider"] = repo_link.provider
+            if repo_link.base_url:
+                project_metadata["base_url"] = repo_link.base_url
+
+        # Create request
+        req = Request(
+            id=self._generate_id(),
+            user_id=request.user.id,
+            tenant_id=self._get_tenant_id(request.user),
+            source="devfactory",
+            sender=request.user.email,
+            payload=RequestPayload(
+                title=data["prompt"][:100],
+                description=data["prompt"],
+                context={},
+                attachments=[]
+            ),
+            metadata={
+                "project": project_metadata,
+                "pipeline": {
+                    "workflow_template": data["workflow_template"],
+                    "workflow_version": "0.1",
+                    "validation_mode": data.get("validation_mode", "yolo_light"),
+                    "current_phase_id": None,
+                    "phases": [],
+                    "visited_phases": [],
+                    "validation_gates": {},
+                    "status": "pending",
+                },
+            },
+        )
+
+        req.transition(RequestState.RECEIVED)
+        self.repository.save(req)
+
+        # Queue Celery task to execute pipeline
+        from .tasks import execute_pipeline_task
+        execute_pipeline_task.delay(req.id)
+
+        logger.info(f"Pipeline {req.id} queued for execution")
+
+        return Response(
+            {
+                "request_id": req.id,
+                "workflow_template": data["workflow_template"],
+                "validation_mode": data.get("validation_mode", "yolo_light"),
+                "status": "queued",
+            },
+            status=status.HTTP_201_CREATED
+        )
+
+    def retrieve(self, request, pk=None):
+        """
+        Get pipeline status.
+
+        Returns pipeline metadata with phases, artifacts, and approval gates.
+        """
+        try:
+            req = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pipeline = req.metadata.get("pipeline", {})
+
+        # Build summary
+        phases = pipeline.get("phases", [])
+        completed_phases = sum(1 for p in phases if p.get("status") == "completed")
+
+        # Check if awaiting approval
+        validation_gates = pipeline.get("validation_gates", {})
+        awaiting_approval = any(
+            gate.get("status") == "pending"
+            for gate in validation_gates.values()
+        )
+
+        # Get started_at from first phase
+        started_at = None
+        if phases:
+            started_at = phases[0].get("started_at")
+
+        # Calculate duration
+        duration_seconds = None
+        if started_at:
+            if pipeline.get("status") in ["completed", "failed", "cancelled"]:
+                # Find last phase completion
+                completed_phases_list = [p for p in phases if p.get("completed_at")]
+                if completed_phases_list:
+                    last_completed = max(
+                        completed_phases_list,
+                        key=lambda p: p["completed_at"]
+                    )
+                    started = datetime.fromisoformat(started_at)
+                    ended = datetime.fromisoformat(last_completed["completed_at"])
+                    duration_seconds = int((ended - started).total_seconds())
+            else:
+                # Still running
+                started = datetime.fromisoformat(started_at)
+                duration_seconds = int((datetime.now(timezone.utc) - started).total_seconds())
+
+        # Calculate cost
+        cost_usd = sum(
+            p.get("metrics", {}).get("cost_usd", 0)
+            for p in phases
+        )
+
+        summary = PipelineSummarySerializer({
+            "request_id": req.id,
+            "workflow_template": pipeline.get("workflow_template", "unknown"),
+            "status": pipeline.get("status", "unknown"),
+            "current_phase": pipeline.get("current_phase_id"),
+            "phases_completed": completed_phases,
+            "phases_total": len(phases),
+            "started_at": started_at,
+            "duration_seconds": duration_seconds,
+            "cost_usd": cost_usd,
+            "awaiting_approval": awaiting_approval,
+        })
+
+        return Response({
+            "summary": summary.data,
+            "pipeline": PipelineStatusSerializer(pipeline).data,
+        })
+
+    @action(detail=True, methods=["post"], url_path="approve/(?P<phase_id>[^/.]+)")
+    def approve(self, request, pk=None, phase_id=None):
+        """
+        Submit approval decision for a phase.
+
+        Body:
+        {
+            "action": "approve" | "reject" | "request_changes" | "pause" | "cancel",
+            "feedback": "Optional comments",
+            "requested_changes": ["Change 1", "Change 2"]
+        }
+        """
+        serializer = ApprovalDecisionSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            req = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        data = serializer.validated_data
+        pipeline = req.metadata.get("pipeline", {})
+
+        # Validate phase exists and is awaiting approval
+        validation_gates = pipeline.get("validation_gates", {})
+        if phase_id not in validation_gates:
+            return Response(
+                {"error": f"Phase {phase_id} does not have an approval gate"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        gate = validation_gates[phase_id]
+        if gate.get("status") != "pending":
+            return Response(
+                {"error": f"Phase {phase_id} is not awaiting approval"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Update validation gate
+        gate["status"] = "decided"
+        gate["action"] = data["action"]
+        gate["feedback"] = data.get("feedback")
+        gate["requested_changes"] = data.get("requested_changes")
+        gate["decided_by"] = request.user.id
+        gate["decided_at"] = datetime.now(timezone.utc).isoformat()
+
+        validation_gates[phase_id] = gate
+        pipeline["validation_gates"] = validation_gates
+        req.metadata["pipeline"] = pipeline
+
+        self.repository.save(req)
+
+        logger.info(
+            f"Approval decision recorded: {data['action']}",
+            extra={
+                "request_id": req.id,
+                "phase_id": phase_id,
+                "action": data["action"],
+                "user_id": request.user.id,
+            }
+        )
+
+        return Response({
+            "status": "ok",
+            "phase_id": phase_id,
+            "action": data["action"],
+        })
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        """
+        Cancel running pipeline.
+
+        Body:
+        {
+            "reason": "Requirements changed",
+            "rollback_uncommitted_changes": true,
+            "preserve_artifacts": true
+        }
+        """
+        serializer = CancellationRequestSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            req = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        data = serializer.validated_data
+        pipeline = req.metadata.get("pipeline", {})
+
+        # Set cancellation flag
+        pipeline["cancellation"] = {
+            "cancelled_by": request.user.id,
+            "cancelled_at": datetime.now(timezone.utc).isoformat(),
+            "cancelled_from_phase": pipeline.get("current_phase_id"),
+            "reason": data.get("reason"),
+            "rollback_policy": {
+                "revert_uncommitted_changes": data.get("rollback_uncommitted_changes", True),
+                "preserve_artifacts": data.get("preserve_artifacts", True),
+            },
+        }
+        pipeline["status"] = "cancelling"
+
+        req.metadata["pipeline"] = pipeline
+        self.repository.save(req)
+
+        logger.info(
+            "Pipeline cancellation requested",
+            extra={
+                "request_id": req.id,
+                "user_id": request.user.id,
+                "reason": data.get("reason"),
+            }
+        )
+
+        return Response({
+            "status": "cancellation_requested",
+            "request_id": req.id,
+        })
+
+    def _generate_id(self):
+        """Generate unique ID for request"""
+        import uuid
+        return str(uuid.uuid4())
+
+    @action(detail=True, methods=["post"])
+    def run(self, request, pk=None):
+        """
+        Start or resume pipeline execution.
+
+        For paused pipelines, this resumes execution from the paused phase.
+        """
+        try:
+            req = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pipeline = req.metadata.get("pipeline", {})
+        current_status = pipeline.get("status")
+
+        if current_status == "running":
+            return Response(
+                {"error": "Pipeline is already running"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if current_status in ["completed", "failed", "cancelled"]:
+            return Response(
+                {"error": f"Cannot restart pipeline with status: {current_status}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Queue or resume pipeline
+        from .tasks import execute_pipeline_task
+
+        if current_status == "paused":
+            # Resume from paused state
+            pipeline["status"] = "running"
+            req.metadata["pipeline"] = pipeline
+            self.repository.save(req)
+
+            # Resume task
+            from .tasks import resume_pipeline_task
+            resume_pipeline_task.delay(req.id)
+
+            logger.info(f"Pipeline {req.id} resumed")
+            return Response({"status": "resumed", "request_id": req.id})
+        else:
+            # Start new execution
+            pipeline["status"] = "running"
+            req.metadata["pipeline"] = pipeline
+            self.repository.save(req)
+
+            execute_pipeline_task.delay(req.id)
+
+            logger.info(f"Pipeline {req.id} started")
+            return Response({"status": "started", "request_id": req.id})
+
+    @action(detail=True, methods=["post"])
+    def pause(self, request, pk=None):
+        """
+        Pause pipeline execution.
+
+        Sets a flag that will be checked between phases to pause execution.
+        """
+        try:
+            req = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pipeline = req.metadata.get("pipeline", {})
+
+        if pipeline.get("status") != "running":
+            return Response(
+                {"error": "Pipeline is not running"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Set pause flag
+        pipeline["pause_requested"] = True
+        pipeline["pause_requested_by"] = request.user.id
+        pipeline["pause_requested_at"] = datetime.now(timezone.utc).isoformat()
+
+        req.metadata["pipeline"] = pipeline
+        self.repository.save(req)
+
+        logger.info(f"Pipeline {req.id} pause requested")
+
+        return Response({
+            "status": "pause_requested",
+            "request_id": req.id,
+        })
+
+    @action(detail=True, methods=["get"], url_path="artifacts")
+    def list_artifacts(self, request, pk=None):
+        """
+        List all artifacts generated by the pipeline.
+
+        Returns structured list of artifacts from all phases.
+        """
+        try:
+            req = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pipeline = req.metadata.get("pipeline", {})
+        phases = pipeline.get("phases", [])
+
+        artifacts = []
+        for phase in phases:
+            phase_artifacts = phase.get("artifacts", {})
+            for artifact_key, artifact_path in phase_artifacts.items():
+                artifacts.append({
+                    "phase_id": phase["id"],
+                    "phase_name": phase.get("name", phase["id"]),
+                    "artifact_key": artifact_key,
+                    "path": artifact_path,
+                    "type": self._get_artifact_type(artifact_path),
+                })
+
+        return Response({
+            "request_id": req.id,
+            "artifacts": artifacts,
+            "total": len(artifacts),
+        })
+
+    @action(detail=True, methods=["get"], url_path="diff")
+    def get_diff(self, request, pk=None):
+        """
+        Get cumulative diff for the pipeline.
+
+        Returns the git diff showing all changes made during execution.
+        """
+        try:
+            req = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Get execution metadata
+        execution = req.metadata.get("execution", {})
+
+        # Diff is stored in execution metadata
+        diff = execution.get("diff", "")
+
+        return Response({
+            "request_id": req.id,
+            "diff": diff,
+            "diff_stats": self._calculate_diff_stats(diff),
+        })
+
+    @action(detail=True, methods=["get"], url_path="metrics")
+    def get_metrics(self, request, pk=None):
+        """
+        Get detailed metrics for the pipeline.
+
+        Returns costs, durations, and performance metrics per phase.
+        """
+        try:
+            req = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pipeline = req.metadata.get("pipeline", {})
+        phases = pipeline.get("phases", [])
+
+        # Aggregate metrics
+        total_cost_usd = 0
+        total_duration_seconds = 0
+        total_tokens = 0
+
+        phase_metrics = []
+
+        for phase in phases:
+            metrics = phase.get("metrics", {})
+            phase_cost = metrics.get("cost_usd", 0)
+            phase_duration = metrics.get("ai_wall_time_seconds", 0)
+            phase_tokens = metrics.get("tokens_total", 0)
+
+            total_cost_usd += phase_cost
+            total_duration_seconds += phase_duration
+            total_tokens += phase_tokens
+
+            phase_metrics.append({
+                "phase_id": phase["id"],
+                "phase_name": phase.get("name", phase["id"]),
+                "status": phase.get("status"),
+                "cost_usd": phase_cost,
+                "duration_seconds": phase_duration,
+                "tokens": phase_tokens,
+                "started_at": phase.get("started_at"),
+                "completed_at": phase.get("completed_at"),
+            })
+
+        # Calculate ROI (example: assuming human time estimate)
+        human_cost_estimate = total_duration_seconds / 3600 * 50  # $50/hour estimate
+        roi_ratio = human_cost_estimate / total_cost_usd if total_cost_usd > 0 else 0
+
+        return Response({
+            "request_id": req.id,
+            "total_cost_usd": round(total_cost_usd, 4),
+            "total_duration_seconds": total_duration_seconds,
+            "total_tokens": total_tokens,
+            "human_cost_estimate_usd": round(human_cost_estimate, 2),
+            "roi_ratio": round(roi_ratio, 1),
+            "phases": phase_metrics,
+        })
+
+    def _get_artifact_type(self, path):
+        """Infer artifact type from path"""
+        if path.endswith(".json"):
+            return "json"
+        elif path.endswith(".md"):
+            return "markdown"
+        elif path.endswith(".yaml") or path.endswith(".yml"):
+            return "yaml"
+        elif path.endswith(".diff"):
+            return "diff"
+        elif path.endswith(".txt"):
+            return "text"
+        else:
+            return "unknown"
+
+    def _calculate_diff_stats(self, diff):
+        """Calculate diff statistics"""
+        if not diff:
+            return {"additions": 0, "deletions": 0, "files_changed": 0}
+
+        lines = diff.split("\n")
+        additions = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
+        deletions = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
+        files_changed = sum(1 for line in lines if line.startswith("diff --git"))
+
+        return {
+            "additions": additions,
+            "deletions": deletions,
+            "files_changed": files_changed,
+        }
+
+    def _generate_id(self):
+        """Generate unique ID for request"""
+        import uuid
+        return str(uuid.uuid4())
+
+    def _get_tenant_id(self, user):
+        """Get tenant ID for user"""
+        # TODO: Implement tenant logic
+        return "default"

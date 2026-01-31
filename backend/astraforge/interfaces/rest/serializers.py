@@ -407,6 +407,9 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         provider = attrs.get("provider")
         base_url = attrs.get("base_url") or ""
+        access_token = attrs.get("access_token")
+        repository = attrs.get("repository")
+
         if provider == RepositoryLink.Provider.GITLAB:
             attrs["base_url"] = (
                 base_url or RepositoryLink.DEFAULT_GITLAB_URL
@@ -415,6 +418,14 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"base_url": "Only GitLab links support custom base URLs."}
             )
+
+        # Validate token has required permissions
+        if access_token and repository:
+            validation_error = self._validate_token_permissions(
+                provider, access_token, repository, base_url or ""
+            )
+            if validation_error:
+                raise serializers.ValidationError({"access_token": validation_error})
         workspace_uid_raw = attrs.get("workspace_uid") or (
             self.initial_data.get("workspace_uid")
             if isinstance(self.initial_data, dict)
@@ -454,6 +465,173 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
             workspace=workspace,
             **validated_data,
         )
+
+    def _validate_token_permissions(
+        self, provider: str, access_token: str, repository: str, base_url: str
+    ) -> str | None:
+        """
+        Validate that the access token has required permissions.
+
+        Returns error message if validation fails, None if successful.
+        """
+        from requests.exceptions import RequestException
+
+        try:
+            if provider == RepositoryLink.Provider.GITHUB:
+                return self._validate_github_token(access_token, repository, base_url)
+            elif provider == RepositoryLink.Provider.GITLAB:
+                return self._validate_gitlab_token(access_token, repository, base_url)
+        except RequestException as e:
+            return f"Failed to validate token: {str(e)}"
+        except Exception as e:
+            return f"Unexpected error during token validation: {str(e)}"
+
+        return None
+
+    def _validate_github_token(
+        self, access_token: str, repository: str, base_url: str
+    ) -> str | None:
+        """Validate GitHub token has required permissions."""
+        import requests
+
+        # GitHub API endpoint
+        api_base = "https://api.github.com"
+        if base_url and base_url != "https://github.com":
+            # GitHub Enterprise
+            api_base = f"{base_url.rstrip('/')}/api/v3"
+
+        headers = {
+            "Authorization": f"token {access_token}",
+            "Accept": "application/vnd.github.v3+json",
+        }
+
+        # 1. Verify token is valid and get scopes
+        response = requests.get(f"{api_base}/user", headers=headers, timeout=10)
+
+        if response.status_code == 401:
+            return "Invalid token: Authentication failed"
+        elif response.status_code == 403:
+            return "Token is valid but has insufficient permissions"
+        elif response.status_code != 200:
+            return f"Failed to validate token (HTTP {response.status_code})"
+
+        # Check scopes from response headers
+        scopes = response.headers.get("X-OAuth-Scopes", "")
+        scope_list = [s.strip() for s in scopes.split(",") if s.strip()]
+
+        # Required scopes: 'repo' for full repository access
+        if "repo" not in scope_list:
+            return (
+                f"Token missing required 'repo' scope. "
+                f"Current scopes: {', '.join(scope_list) or 'none'}. "
+                f"Please create a new token with 'repo' scope enabled."
+            )
+
+        # 2. Verify access to the specific repository
+        try:
+            repo_response = requests.get(
+                f"{api_base}/repos/{repository}",
+                headers=headers,
+                timeout=10
+            )
+
+            if repo_response.status_code == 404:
+                return f"Repository '{repository}' not found or token lacks access"
+            elif repo_response.status_code != 200:
+                return f"Cannot access repository (HTTP {repo_response.status_code})"
+
+            # Check if token has push access
+            repo_data = repo_response.json()
+            permissions = repo_data.get("permissions", {})
+            if not permissions.get("push", False):
+                return (
+                    f"Token has read-only access to '{repository}'. "
+                    f"Write access is required for DevFactory operations."
+                )
+        except Exception:
+            # If we can't check repo-level permissions, warn but allow
+            # (the token might still work for cloning)
+            pass
+
+        return None
+
+    def _validate_gitlab_token(
+        self, access_token: str, repository: str, base_url: str
+    ) -> str | None:
+        """Validate GitLab token has required permissions."""
+        import requests
+
+        # GitLab API endpoint
+        api_base = (base_url or "https://gitlab.com").rstrip("/") + "/api/v4"
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        }
+
+        # 1. Verify token is valid and get scopes
+        response = requests.get(
+            f"{api_base}/personal_access_tokens/self",
+            headers=headers,
+            timeout=10
+        )
+
+        if response.status_code == 401:
+            return "Invalid token: Authentication failed"
+        elif response.status_code != 200:
+            return f"Failed to validate token (HTTP {response.status_code})"
+
+        token_info = response.json()
+        scopes = token_info.get("scopes", [])
+
+        # Required scopes: 'write_repository' or 'api' (api includes write_repository)
+        required_scopes = {"write_repository", "api"}
+        if not any(scope in scopes for scope in required_scopes):
+            return (
+                f"Token missing required scope. "
+                f"Current scopes: {', '.join(scopes) or 'none'}. "
+                f"Please create a new token with 'write_repository' or 'api' scope."
+            )
+
+        # 2. Verify access to the specific repository
+        try:
+            # Encode project path
+            from urllib.parse import quote
+            encoded_repo = quote(repository, safe="")
+
+            repo_response = requests.get(
+                f"{api_base}/projects/{encoded_repo}",
+                headers=headers,
+                timeout=10
+            )
+
+            if repo_response.status_code == 404:
+                return f"Repository '{repository}' not found or token lacks access"
+            elif repo_response.status_code != 200:
+                return f"Cannot access repository (HTTP {repo_response.status_code})"
+
+            # Check permissions
+            repo_data = repo_response.json()
+            permissions = repo_data.get("permissions", {})
+            project_access = permissions.get("project_access", {})
+            group_access = permissions.get("group_access", {})
+
+            # Access level 30+ = Developer, 40 = Maintainer
+            access_level = max(
+                project_access.get("access_level", 0),
+                group_access.get("access_level", 0)
+            )
+
+            if access_level < 30:
+                return (
+                    f"Insufficient permissions for repository '{repository}'. "
+                    f"Developer access (level 30+) is required."
+                )
+        except Exception:
+            # If we can't check repo-level permissions, warn but allow
+            pass
+
+        return None
 
     def get_workspace(self, obj: RepositoryLink) -> dict[str, str] | None:
         if not obj.workspace_id:

@@ -31,6 +31,12 @@ const ComputerUsePage = lazy(
 const AstraControlPage = lazy(
   () => import("@/features/astra-control/components/AstraControlPage").then(m => ({ default: m.AstraControlPage }))
 );
+const DevFactoryPipelinesPage = lazy(
+  () => import("@/features/devfactory/pages/pipelines-page")
+);
+const DevFactoryPipelineDetailPage = lazy(
+  () => import("@/features/devfactory/pages/pipeline-detail-page")
+);
 
 function ProtectedShell() {
   const { isAuthenticated, loading } = useAuth();
@@ -86,7 +92,9 @@ const routes: RouteObject[] = [
       { path: "api-keys", element: <ApiKeysPage /> },
       { path: "deep-sandbox", element: <DeepAgentSandboxPage /> },
       { path: "computer-use", element: <ComputerUsePage /> },
-      { path: "astra-control", element: <AstraControlPage /> }
+      { path: "astra-control", element: <AstraControlPage /> },
+      { path: "dev-factory", element: <DevFactoryPipelinesPage /> },
+      { path: "dev-factory/sessions/:requestId", element: <DevFactoryPipelineDetailPage /> }
     ]
   },
   { path: "/requests", element: <Navigate to="/app/requests" replace /> },

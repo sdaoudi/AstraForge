@@ -169,6 +169,7 @@ INSTALLED_APPS = [
     "astraforge.quotas",
     "astraforge.astra_control",
     "astraforge.computer_use",
+    "astraforge.devfactory",
 ]
 
 MIDDLEWARE = [
