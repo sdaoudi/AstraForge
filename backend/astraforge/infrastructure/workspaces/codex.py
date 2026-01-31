@@ -732,6 +732,14 @@ class CodexWorkspaceOperator(WorkspaceOperator):
             openai_key = os.getenv("OPENAI_API_KEY")
             if openai_key:
                 env_pairs.append(f"OPENAI_API_KEY={openai_key}")
+
+            # Handle reasoning effort for OpenAI/Azure models (e.g., gpt-5.2, o1, o3)
+            effort = ""
+            if isinstance(llm_config, dict):
+                effort = str(llm_config.get("reasoning_effort") or "").strip().lower()
+            if effort:
+                env_pairs.append(f"OPENAI_REASONING_EFFORT={effort}")
+
         if llm_provider == "ollama":
             ollama_key = os.getenv("OLLAMA_API_KEY") or "local"
             env_pairs.append(f"OLLAMA_API_KEY={ollama_key}")

@@ -1,17 +1,49 @@
 const meta = {
+  // Getting Started
   index: 'Overview',
   'getting-started': 'Getting Started',
+  architecture: 'Architecture',
+
+  // Core Features
+  '-- Core Features': {
+    type: 'separator',
+    title: 'Core Features'
+  },
   'astra-control': 'Astra Control',
-  production: 'Production deployment',
+  devfactory: 'DevFactory',
+
+  // Sandbox
+  '-- Sandbox': {
+    type: 'separator',
+    title: 'Sandbox'
+  },
+  'sandbox-overview': 'Sandbox Overview',
+  'sandbox-python-client': 'Sandbox Python Client',
+
+  // Deployment
+  '-- Deployment': {
+    type: 'separator',
+    title: 'Deployment'
+  },
   'docker-compose': 'Docker Compose',
   'docker-customization': 'Docker Customization',
+  production: 'Production Deployment',
   portainer: 'Portainer',
-  configuration: 'Configuration & secrets',
-  architecture: 'Architecture',
+
+  // Configuration & Development
+  '-- Configuration': {
+    type: 'separator',
+    title: 'Configuration & Development'
+  },
+  configuration: 'Configuration & Secrets',
+  operations: 'Operations & Testing',
   'api-reference': 'API Reference',
-  'sandbox-overview': 'Sandbox overview',
-  'sandbox-python-client': 'Sandbox Python client',
-  operations: 'Operations & testing',
+
+  // Contributing
+  '-- Contributing': {
+    type: 'separator',
+    title: 'Contributing'
+  },
   contributing: 'Contributing'
 };
 

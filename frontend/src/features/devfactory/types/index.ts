@@ -120,6 +120,7 @@ export interface CreatePipelineInput {
   validation_mode: ValidationMode;
   project_repository: string;
   project_branch: string;
+  workspace_uid?: string; // Optional: defaults to user's active workspace
   attachments?: File[];
 }
 

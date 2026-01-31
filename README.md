@@ -14,9 +14,10 @@ Opaque or mocked execution hides side effects and makes outcomes hard to trust.
 AstraForge provides real execution with auditable logs, diffs, and guardrails.
 Each execution runs in an isolated environment with controlled filesystem, network, and resource access.
 
-Two clear ways to plug in:
-- **Coding-agent sandbox** – start from the browser or API, drop incidents into Codex workspaces, let the agent debug and patch, then launch merge-ready MRs without leaving the UI.
-- **Managed DeepAgent backend** – call it via API or the Python package; we host and harden the LangChain DeepAgent sandbox so you get hands-free debugging without carrying the risk surface.
+Three core capabilities:
+- **Astra Control** – Autonomous single-agent execution for debugging, testing, and patching in isolated workspaces. Start from browser or API, let the agent work, then review merge-ready MRs.
+- **DevFactory** – Multi-agent orchestration system that executes complex development workflows (intake → plan → swe → qa → review → mr) with human approval gates and state machine transitions. See [DevFactory documentation](http://localhost:3000/devfactory) for details.
+- **Managed DeepAgent backend** – Call via API or Python package; we host and harden the LangChain DeepAgent sandbox for hands-free debugging without the risk surface.
 
 A responsive web app streams live logs, diffs, and chat while the fixes ship.
 

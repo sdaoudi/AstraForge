@@ -39,6 +39,7 @@ class CodexAgentWrapper(BaseAgentWrapper):
         *,
         model: str,
         provider: str,
+        reasoning_effort: str = "high",
         stream: Callable,
     ) -> AgentOutcome:
         """
@@ -51,8 +52,9 @@ class CodexAgentWrapper(BaseAgentWrapper):
             workspace: WorkspaceContext with container reference
             prompt: Prompt text to send to agent
             artifacts: Previous phase artifacts (for context)
-            model: LLM model to use (e.g., "gpt-4")
-            provider: LLM provider (e.g., "openai")
+            model: LLM model to use (e.g., "gpt-5.2")
+            provider: LLM provider (e.g., "azure")
+            reasoning_effort: Reasoning effort level (e.g., "high", "medium", "low")
             stream: Callback for streaming events
 
         Returns:
@@ -76,6 +78,7 @@ class CodexAgentWrapper(BaseAgentWrapper):
                     "llm": {
                         "provider": provider,
                         "model": model,
+                        "reasoning_effort": reasoning_effort,
                     }
                 }
             )

@@ -413,6 +413,7 @@ services:
       - "3000:3000"
     volumes:
       - ./docs/site:/var/www
+      - ./.git:/var/www/.git:ro
       - docs-node-modules:/var/www/node_modules
       - docs-next:/var/www/.next
     depends_on:

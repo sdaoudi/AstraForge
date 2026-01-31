@@ -15,8 +15,9 @@ defaults:
     escalation_after_minutes: 120
 
   runtime: "codex"
-  model: "gpt-4"
-  provider: "openai"
+  model: "gpt-5.2"
+  provider: "azure"
+  reasoning_effort: "high"
 
 steps:
   # Phase 1: Intake - Clarify requirements
@@ -24,8 +25,8 @@ steps:
     agent: "intake-agent"
     description: "Clarify user intent and gather requirements"
     runtime: "codex"
-    model: "gpt-4"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
     inputs:
       - type: "user_prompt"
         as: "prompt.md"
@@ -48,8 +49,8 @@ steps:
     description: "Create implementation plan with tasks"
     depends_on: ["intake"]
     runtime: "codex"
-    model: "gpt-4"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
     inputs:
       - from_step: "intake"
         path: ".astraforge/steps/01-intake/spec.md"
@@ -71,8 +72,8 @@ steps:
     description: "Implement code changes with tests"
     depends_on: ["plan"]
     runtime: "codex"
-    model: "gpt-4o"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
     inputs:
       - from_step: "plan"
         path: ".astraforge/steps/02-plan/tasks.yaml"
@@ -96,8 +97,8 @@ steps:
     description: "Run tests and validate implementation"
     depends_on: ["swe"]
     runtime: "codex"
-    model: "gpt-4"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
 
     # State machine: if tests fail, loop back to SWE
     on_success: "review"
@@ -129,8 +130,8 @@ steps:
     description: "Review code quality and standards"
     depends_on: ["qa"]
     runtime: "codex"
-    model: "gpt-4o"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
 
     # State machine: if review fails, loop back to SWE
     on_success: "mr_writer"
@@ -161,8 +162,8 @@ steps:
     description: "Generate merge request description"
     depends_on: ["review"]
     runtime: "codex"
-    model: "gpt-4"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
     inputs:
       - type: "git_diff"
       - from_step: "intake"

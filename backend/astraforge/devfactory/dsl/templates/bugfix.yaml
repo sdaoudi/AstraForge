@@ -15,8 +15,9 @@ defaults:
     escalation_after_minutes: 60
 
   runtime: "codex"
-  model: "gpt-4"
-  provider: "openai"
+  model: "gpt-5.2"
+  provider: "azure"
+  reasoning_effort: "high"
 
 steps:
   # Phase 1: Intake - Understand the bug
@@ -24,8 +25,8 @@ steps:
     agent: "intake-agent"
     description: "Clarify bug symptoms and expected behavior"
     runtime: "codex"
-    model: "gpt-4"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
     inputs:
       - type: "user_prompt"
         as: "bug_report.md"
@@ -47,8 +48,8 @@ steps:
     description: "Implement bug fix with regression tests"
     depends_on: ["intake"]
     runtime: "codex"
-    model: "gpt-4o"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
     inputs:
       - from_step: "intake"
         path: ".astraforge/steps/01-intake/bug_analysis.md"
@@ -72,8 +73,8 @@ steps:
     description: "Verify bug is fixed and no regressions"
     depends_on: ["swe"]
     runtime: "codex"
-    model: "gpt-4"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
 
     # Loop back to SWE if tests fail
     on_success: "review"
@@ -107,8 +108,8 @@ steps:
     description: "Review bugfix for quality and safety"
     depends_on: ["qa"]
     runtime: "codex"
-    model: "gpt-4o"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
 
     # Loop back if issues found
     on_success: "mr_writer"
@@ -139,8 +140,8 @@ steps:
     description: "Generate merge request with bugfix details"
     depends_on: ["review"]
     runtime: "codex"
-    model: "gpt-4"
-    provider: "openai"
+    model: "gpt-5.2"
+    provider: "azure"
     inputs:
       - type: "git_diff"
       - from_step: "intake"

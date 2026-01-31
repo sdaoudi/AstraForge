@@ -14,16 +14,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { usePipelines } from "../hooks/use-devfactory";
 import { PipelinesTable } from "../components/pipelines-table";
 import { CreatePipelineDialog } from "../components/create-pipeline-dialog";
+import { useWorkspace } from "@/features/workspaces/workspace-context";
 
 export default function PipelinesPage() {
   const navigate = useNavigate();
+  const { activeWorkspace } = useWorkspace();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
   const [workflowFilter, setWorkflowFilter] = useState<string | undefined>(undefined);
 
   const { data: pipelinesData, isLoading, refetch } = usePipelines({
     status: statusFilter,
-    workflow_template: workflowFilter
+    workflow_template: workflowFilter,
+    workspace_uid: activeWorkspace?.uid // Filter by active workspace
   });
 
   const pipelines = pipelinesData?.pipelines || [];

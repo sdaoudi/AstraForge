@@ -49,6 +49,7 @@ class AgentWrapper(Protocol):
         *,
         model: str,
         provider: str,
+        reasoning_effort: str = "high",
         stream: Callable,
     ) -> AgentOutcome:
         """
@@ -58,8 +59,9 @@ class AgentWrapper(Protocol):
             workspace: WorkspaceContext with container/pod reference
             prompt: Prompt text to send to agent
             artifacts: Previous phase artifacts for context
-            model: LLM model to use (e.g., "gpt-4", "claude-sonnet-4.5")
-            provider: LLM provider (e.g., "openai", "anthropic")
+            model: LLM model to use (e.g., "gpt-5.2", "claude-sonnet-4.5")
+            provider: LLM provider (e.g., "azure", "anthropic")
+            reasoning_effort: Reasoning effort level (e.g., "high", "medium", "low")
             stream: Callback for streaming events
 
         Returns:

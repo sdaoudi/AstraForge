@@ -26,6 +26,7 @@ import type { CreatePipelineInput, ApprovalDecision } from "../types";
 export function usePipelines(filters?: {
   status?: string;
   workflow_template?: string;
+  workspace_uid?: string;
   page?: number;
   page_size?: number;
 }) {

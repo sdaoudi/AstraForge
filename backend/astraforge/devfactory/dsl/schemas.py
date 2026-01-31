@@ -24,8 +24,9 @@ class WorkflowDefaults:
     checkpoint_on_success: bool = True
     approval_policy: ApprovalPolicy = field(default_factory=ApprovalPolicy)
     runtime: str = "codex"
-    model: str = "gpt-4"
-    provider: str = "openai"
+    model: str = "gpt-5.2"
+    provider: str = "azure"
+    reasoning_effort: str = "high"
 
 
 @dataclass
@@ -67,8 +68,9 @@ class PhaseDefinition:
     agent: str
     description: str
     runtime: str = "codex"
-    model: str = "gpt-4"
-    provider: str = "openai"
+    model: str = "gpt-5.2"
+    provider: str = "azure"
+    reasoning_effort: str = "high"
     depends_on: Optional[List[str]] = None
     inputs: List[PhaseInput] = field(default_factory=list)
     outputs: List[PhaseOutput] = field(default_factory=list)

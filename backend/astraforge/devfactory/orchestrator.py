@@ -388,6 +388,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
             artifacts=previous_artifacts,
             model=phase.model,
             provider=phase.provider,
+            reasoning_effort=phase.reasoning_effort,
             stream=stream,
         )
         phase_duration = int(time.time() - phase_start)

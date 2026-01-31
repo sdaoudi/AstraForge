@@ -813,6 +813,7 @@ import type {
 export async function fetchDevFactoryPipelines(filters?: {
   status?: string;
   workflow_template?: string;
+  workspace_uid?: string;
   page?: number;
   page_size?: number;
 }): Promise<PipelinesResponse> {
@@ -835,10 +836,10 @@ export async function fetchDevFactoryPipeline(requestId: string): Promise<{ summ
 /**
  * Create a new DevFactory pipeline
  */
-export async function createDevFactoryPipeline(input: CreatePipelineInput): Promise<{ request_id: string; status: string }> {
+export async function createDevFactoryPipeline(input: CreatePipelineInput): Promise<{ request_id: string; status: string; workspace_uid: string }> {
   await ensureCsrfToken();
 
-  const response = await apiClient.post<{ request_id: string; status: string }>(
+  const response = await apiClient.post<{ request_id: string; status: string; workspace_uid: string }>(
     "/devfactory/pipelines/",
     {
       workflow_template: input.workflow_template,
@@ -846,6 +847,7 @@ export async function createDevFactoryPipeline(input: CreatePipelineInput): Prom
       validation_mode: input.validation_mode.toLowerCase(), // Backend expects lowercase (yolo, yolo_light, validation)
       project_repository: input.project_repository,
       project_branch: input.project_branch,
+      workspace_uid: input.workspace_uid, // Optional: workspace scoping
       attachments: [] // TODO: File upload support to be added in V1.1
     }
   );

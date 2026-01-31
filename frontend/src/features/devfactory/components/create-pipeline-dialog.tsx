@@ -109,6 +109,7 @@ export function CreatePipelineDialog({ open, onOpenChange, onSuccess }: CreatePi
         validation_mode: data.validation_mode,
         project_repository: repoUrl,
         project_branch: data.project_branch,
+        workspace_uid: activeWorkspace?.uid, // Use active workspace for scoping
         attachments
       });
 

@@ -74,15 +74,36 @@ class PipelineViewSet(viewsets.ViewSet):
 
     def list(self, request):
         """
-        List all pipelines for the current user.
+        List all pipelines for the current user in accessible workspaces.
 
-        Supports filtering by status, workflow_template, and date range.
+        Supports filtering by status, workflow_template, workspace_uid, and date range.
         """
         try:
-            # Get all DevFactory requests
+            # Get allowed workspace UIDs for user
+            from astraforge.accounts.models import Workspace
             from astraforge.requests.models import RequestRecord
 
-            queryset = RequestRecord.objects.filter(source="devfactory")
+            allowed_uids = Workspace.allowed_uids_for_user(request.user)
+            if not allowed_uids:
+                return Response({
+                    "pipelines": [],
+                    "total": 0,
+                    "message": "No accessible workspaces"
+                })
+
+            # Get all DevFactory requests in accessible workspaces
+            queryset = RequestRecord.objects.filter(
+                source="devfactory",
+                tenant_id__in=allowed_uids
+            )
+
+            # Optional: Filter by specific workspace
+            workspace_filter = request.query_params.get("workspace_uid")
+            if workspace_filter:
+                if workspace_filter not in allowed_uids:
+                    from rest_framework.exceptions import PermissionDenied
+                    raise PermissionDenied("You do not have access to this workspace.")
+                queryset = queryset.filter(tenant_id=workspace_filter)
 
             # Apply filters if provided
             status_filter = request.query_params.get("status")
@@ -183,6 +204,7 @@ class PipelineViewSet(viewsets.ViewSet):
             "validation_mode": "yolo_light",
             "project_repository": "owner/repo",
             "project_branch": "main",
+            "workspace_uid": "abc123",  # Optional, defaults to user's default workspace
             "attachments": []
         }
         """
@@ -191,6 +213,18 @@ class PipelineViewSet(viewsets.ViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         data = serializer.validated_data
+
+        # Resolve workspace for user (enforce workspace scoping)
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        try:
+            workspace = Workspace.resolve_for_user(
+                request.user,
+                preferred_uid=data.get("workspace_uid")
+            )
+        except PermissionError as e:
+            raise PermissionDenied(str(e))
 
         # Look up RepositoryLink to get access token
         from astraforge.integrations.models import RepositoryLink
@@ -204,11 +238,11 @@ class PipelineViewSet(viewsets.ViewSet):
         if "/" in repo_path:
             repo_path = "/".join(repo_path.split("/")[1:])
 
-        # Find matching RepositoryLink by user and repository path
+        # Find matching RepositoryLink by workspace and repository path
         repo_link = None
         try:
             repo_link = RepositoryLink.objects.filter(
-                user=request.user,
+                workspace=workspace,
                 repository__icontains=repo_path
             ).first()
         except Exception as e:
@@ -226,11 +260,11 @@ class PipelineViewSet(viewsets.ViewSet):
             if repo_link.base_url:
                 project_metadata["base_url"] = repo_link.base_url
 
-        # Create request
+        # Create request with workspace.uid as tenant_id
         req = Request(
             id=self._generate_id(),
             user_id=request.user.id,
-            tenant_id=self._get_tenant_id(request.user),
+            tenant_id=workspace.uid,  # Use workspace UID for scoping
             source="devfactory",
             sender=request.user.email,
             payload=RequestPayload(
@@ -261,13 +295,14 @@ class PipelineViewSet(viewsets.ViewSet):
         from .tasks import execute_pipeline_task
         execute_pipeline_task.delay(req.id)
 
-        logger.info(f"Pipeline {req.id} queued for execution")
+        logger.info(f"Pipeline {req.id} queued for execution in workspace {workspace.uid}")
 
         return Response(
             {
                 "request_id": req.id,
                 "workflow_template": data["workflow_template"],
                 "validation_mode": data.get("validation_mode", "yolo_light"),
+                "workspace_uid": workspace.uid,
                 "status": "queued",
             },
             status=status.HTTP_201_CREATED
@@ -279,6 +314,12 @@ class PipelineViewSet(viewsets.ViewSet):
 
         Returns pipeline metadata with phases, artifacts, and approval gates.
         """
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
         try:
             req = self.repository.get(pk)
         except Exception:
@@ -286,6 +327,10 @@ class PipelineViewSet(viewsets.ViewSet):
                 {"error": "Pipeline not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Verify user has access to this pipeline's workspace
+        if req.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
 
         pipeline = req.metadata.get("pipeline", {})
 
@@ -397,6 +442,12 @@ class PipelineViewSet(viewsets.ViewSet):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
         try:
             req = self.repository.get(pk)
         except Exception:
@@ -404,6 +455,10 @@ class PipelineViewSet(viewsets.ViewSet):
                 {"error": "Pipeline not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Verify user has access to this pipeline's workspace
+        if req.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
 
         data = serializer.validated_data
         pipeline = req.metadata.get("pipeline", {})
@@ -469,6 +524,12 @@ class PipelineViewSet(viewsets.ViewSet):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
         try:
             req = self.repository.get(pk)
         except Exception:
@@ -476,6 +537,10 @@ class PipelineViewSet(viewsets.ViewSet):
                 {"error": "Pipeline not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Verify user has access to this pipeline's workspace
+        if req.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
 
         data = serializer.validated_data
         pipeline = req.metadata.get("pipeline", {})
@@ -510,11 +575,6 @@ class PipelineViewSet(viewsets.ViewSet):
             "request_id": req.id,
         })
 
-    def _generate_id(self):
-        """Generate unique ID for request"""
-        import uuid
-        return str(uuid.uuid4())
-
     @action(detail=True, methods=["post"])
     def run(self, request, pk=None):
         """
@@ -522,6 +582,12 @@ class PipelineViewSet(viewsets.ViewSet):
 
         For paused pipelines, this resumes execution from the paused phase.
         """
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
         try:
             req = self.repository.get(pk)
         except Exception:
@@ -529,6 +595,10 @@ class PipelineViewSet(viewsets.ViewSet):
                 {"error": "Pipeline not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Verify user has access to this pipeline's workspace
+        if req.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
 
         pipeline = req.metadata.get("pipeline", {})
         current_status = pipeline.get("status")
@@ -578,6 +648,12 @@ class PipelineViewSet(viewsets.ViewSet):
 
         Sets a flag that will be checked between phases to pause execution.
         """
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
         try:
             req = self.repository.get(pk)
         except Exception:
@@ -585,6 +661,10 @@ class PipelineViewSet(viewsets.ViewSet):
                 {"error": "Pipeline not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Verify user has access to this pipeline's workspace
+        if req.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
 
         pipeline = req.metadata.get("pipeline", {})
 
@@ -616,6 +696,12 @@ class PipelineViewSet(viewsets.ViewSet):
 
         Returns structured list of artifacts from all phases.
         """
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
         try:
             req = self.repository.get(pk)
         except Exception:
@@ -623,6 +709,10 @@ class PipelineViewSet(viewsets.ViewSet):
                 {"error": "Pipeline not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Verify user has access to this pipeline's workspace
+        if req.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
 
         pipeline = req.metadata.get("pipeline", {})
         phases = pipeline.get("phases", [])
@@ -652,6 +742,12 @@ class PipelineViewSet(viewsets.ViewSet):
 
         Returns the git diff showing all changes made during execution.
         """
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
         try:
             req = self.repository.get(pk)
         except Exception:
@@ -659,6 +755,10 @@ class PipelineViewSet(viewsets.ViewSet):
                 {"error": "Pipeline not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Verify user has access to this pipeline's workspace
+        if req.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
 
         # Get execution metadata
         execution = req.metadata.get("execution", {})
@@ -679,6 +779,12 @@ class PipelineViewSet(viewsets.ViewSet):
 
         Returns costs, durations, and performance metrics per phase.
         """
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
         try:
             req = self.repository.get(pk)
         except Exception:
@@ -686,6 +792,10 @@ class PipelineViewSet(viewsets.ViewSet):
                 {"error": "Pipeline not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Verify user has access to this pipeline's workspace
+        if req.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
 
         pipeline = req.metadata.get("pipeline", {})
         phases = pipeline.get("phases", [])
@@ -767,8 +877,3 @@ class PipelineViewSet(viewsets.ViewSet):
         """Generate unique ID for request"""
         import uuid
         return str(uuid.uuid4())
-
-    def _get_tenant_id(self, user):
-        """Get tenant ID for user"""
-        # TODO: Implement tenant logic
-        return "default"

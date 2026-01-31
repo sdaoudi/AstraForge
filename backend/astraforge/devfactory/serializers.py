@@ -74,6 +74,7 @@ class CreatePipelineSerializer(serializers.Serializer):
     )
     project_repository = serializers.CharField()
     project_branch = serializers.CharField(default="main")
+    workspace_uid = serializers.CharField(required=False, allow_null=True)
     attachments = serializers.ListField(
         child=serializers.CharField(),
         required=False,

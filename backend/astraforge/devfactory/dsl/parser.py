@@ -97,8 +97,9 @@ class WorkflowParser:
             checkpoint_on_success=defaults_data.get("checkpoint_on_success", True),
             approval_policy=approval_policy,
             runtime=defaults_data.get("runtime", "codex"),
-            model=defaults_data.get("model", "gpt-4"),
-            provider=defaults_data.get("provider", "openai"),
+            model=defaults_data.get("model", "gpt-5.2"),
+            provider=defaults_data.get("provider", "azure"),
+            reasoning_effort=defaults_data.get("reasoning_effort", "high"),
         )
 
     def _parse_steps(
@@ -157,6 +158,7 @@ class WorkflowParser:
                 runtime=step_data.get("runtime", defaults.runtime),
                 model=step_data.get("model", defaults.model),
                 provider=step_data.get("provider", defaults.provider),
+                reasoning_effort=step_data.get("reasoning_effort", defaults.reasoning_effort),
                 depends_on=step_data.get("depends_on"),
                 inputs=inputs,
                 outputs=outputs,
