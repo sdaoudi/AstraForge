@@ -2,6 +2,9 @@
 
 import logging
 from datetime import datetime, timezone
+from django.conf import settings
+from django.core.paginator import Paginator, EmptyPage
+from django.db import transaction
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -117,14 +120,31 @@ class PipelineViewSet(viewsets.ViewSet):
             # Order by creation date (newest first)
             queryset = queryset.order_by("-created_at")
 
-            # Pagination
-            page = int(request.query_params.get("page", 1))
-            page_size = int(request.query_params.get("page_size", 50))
-            start = (page - 1) * page_size
-            end = start + page_size
+            # Pagination with validation
+            try:
+                page_number = int(request.query_params.get("page", 1))
+                page_size = int(request.query_params.get("page_size", 50))
 
-            total = queryset.count()
-            records = queryset[start:end]
+                # Validate pagination parameters
+                if page_number < 1:
+                    page_number = 1
+                if page_size < 1 or page_size > 100:
+                    page_size = min(max(page_size, 1), 100)
+
+            except (ValueError, TypeError):
+                page_number = 1
+                page_size = 50
+
+            # Use Django Paginator for efficient pagination
+            paginator = Paginator(queryset, page_size)
+            try:
+                page_obj = paginator.page(page_number)
+            except EmptyPage:
+                # If page is out of range, return last page
+                page_obj = paginator.page(paginator.num_pages) if paginator.num_pages > 0 else paginator.page(1)
+
+            total = paginator.count
+            records = page_obj.object_list
 
             # Build pipeline list items
             pipelines = []
@@ -144,7 +164,6 @@ class PipelineViewSet(viewsets.ViewSet):
 
                 duration_seconds = 0
                 if started_at:
-                    from datetime import datetime, timezone
                     if pipeline.get("status") in ["completed", "failed", "cancelled"]:
                         completed_phases_list = [p for p in phases if p.get("completed_at")]
                         if completed_phases_list:
@@ -181,8 +200,11 @@ class PipelineViewSet(viewsets.ViewSet):
             return Response({
                 "pipelines": pipelines,
                 "total": total,
-                "page": page,
+                "page": page_obj.number,
                 "page_size": page_size,
+                "num_pages": paginator.num_pages,
+                "has_next": page_obj.has_next(),
+                "has_previous": page_obj.has_previous(),
             })
 
         except Exception as e:
@@ -291,11 +313,14 @@ class PipelineViewSet(viewsets.ViewSet):
         req.transition(RequestState.RECEIVED)
         self.repository.save(req)
 
-        # Queue Celery task to execute pipeline
+        # Queue Celery task to execute pipeline after commit
         from .tasks import execute_pipeline_task
-        execute_pipeline_task.delay(req.id)
 
-        logger.info(f"Pipeline {req.id} queued for execution in workspace {workspace.uid}")
+        def queue_pipeline():
+            execute_pipeline_task.delay(req.id)
+            logger.info(f"Pipeline {req.id} queued for execution in workspace {workspace.uid}")
+
+        transaction.on_commit(queue_pipeline)
 
         return Response(
             {
@@ -828,8 +853,9 @@ class PipelineViewSet(viewsets.ViewSet):
                 "completed_at": phase.get("completed_at"),
             })
 
-        # Calculate ROI (example: assuming human time estimate)
-        human_cost_estimate = total_duration_seconds / 3600 * 50  # $50/hour estimate
+        # Calculate ROI based on configurable human cost
+        human_cost_per_hour = getattr(settings, "DEVFACTORY_HUMAN_COST_PER_HOUR", 50.0)
+        human_cost_estimate = total_duration_seconds / 3600 * human_cost_per_hour
         roi_ratio = human_cost_estimate / total_cost_usd if total_cost_usd > 0 else 0
 
         return Response({

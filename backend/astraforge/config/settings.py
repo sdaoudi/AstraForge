@@ -51,6 +51,7 @@ env = environ.Env(
     WORKSPACE_QUOTAS=(str, ""),
     COMPUTER_USE_IMAGE=(str, "astraforge/computer-use:latest"),
     ASTRA_CONTROL_IMAGE=(str, "astraforge/astra-control:latest"),
+    DEVFACTORY_HUMAN_COST_PER_HOUR=(float, 50.0),
 )
 
 environ.Env.read_env(
@@ -371,3 +372,6 @@ VCS_PROVIDER = env("VCS_PROVIDER")
 PROVISIONER = env("PROVISIONER")
 PROVISIONER_PROVIDER = PROVISIONER
 RUN_LOG_STREAMER = env("RUN_LOG_STREAMER")
+
+# DevFactory Settings
+DEVFACTORY_HUMAN_COST_PER_HOUR = env.float("DEVFACTORY_HUMAN_COST_PER_HOUR")

@@ -423,8 +423,28 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
         try:
             return template.format(**context)
         except KeyError as e:
-            logger.warning(f"Missing template variable: {e}, using raw user prompt")
-            return request.payload.description
+            logger.error(
+                f"Template formatting failed for phase {phase.id}: missing variable {e}",
+                extra={
+                    "phase_id": phase.id,
+                    "template": template,
+                    "available_context": list(context.keys()),
+                    "missing_variable": str(e),
+                }
+            )
+            # Build a minimal prompt with available context
+            fallback_prompt = f"""Phase: {phase.description}
+
+User Request: {request.payload.description}
+
+Phase Instructions:
+{phase.description}
+"""
+            if context.get("previous_artifacts"):
+                fallback_prompt += f"\n\nPrevious Phase Outputs:\n{context['previous_artifacts']}"
+
+            logger.warning(f"Using fallback prompt for phase {phase.id}")
+            return fallback_prompt
 
     def _load_prompt_template(self, phase_id: str) -> str:
         """Load prompt template for phase"""
@@ -802,18 +822,31 @@ Co-Authored-By: DevFactory Pipeline <devfactory@astraforge.ai>
         # Clone repository
         clone_cmd = wrap_exec_command(identifier, mode, ["git", "clone", repo_url, target_path])
 
+        # Pre-compile masking function for efficiency
+        import re
+        masking_patterns = []
+        if access_token:
+            # Escape special regex characters and create patterns
+            escaped_token = re.escape(access_token)
+            masking_patterns.append((re.compile(escaped_token), "****"))
+            if safe_token:
+                escaped_safe_token = re.escape(safe_token)
+                masking_patterns.append((re.compile(escaped_safe_token), "****"))
+
+        def _mask_string(text: str) -> str:
+            """Efficiently mask tokens using pre-compiled patterns"""
+            for pattern, replacement in masking_patterns:
+                text = pattern.sub(replacement, text)
+            return text
+
         def _masked_stream(event: dict[str, Any]) -> None:
             """Mask tokens in stream events"""
-            if access_token and isinstance(event, dict):
+            if masking_patterns and isinstance(event, dict):
                 masked_event = dict(event)
                 if isinstance(masked_event.get("command"), str):
-                    masked_event["command"] = masked_event["command"].replace(access_token, "****")
-                    if safe_token:
-                        masked_event["command"] = masked_event["command"].replace(safe_token, "****")
+                    masked_event["command"] = _mask_string(masked_event["command"])
                 if isinstance(masked_event.get("message"), str):
-                    masked_event["message"] = masked_event["message"].replace(access_token, "****")
-                    if safe_token:
-                        masked_event["message"] = masked_event["message"].replace(safe_token, "****")
+                    masked_event["message"] = _mask_string(masked_event["message"])
                 stream(masked_event)
             else:
                 stream(event)
@@ -823,11 +856,7 @@ Co-Authored-By: DevFactory Pipeline <devfactory@astraforge.ai>
             stream({"event": "status", "message": f"Repository cloned successfully to {target_path}"})
         except Exception as exc:
             # Mask tokens in error messages
-            error_msg = str(exc)
-            if access_token:
-                error_msg = error_msg.replace(access_token, "****")
-                if safe_token:
-                    error_msg = error_msg.replace(safe_token, "****")
+            error_msg = _mask_string(str(exc)) if masking_patterns else str(exc)
             stream({"event": "error", "message": f"Failed to clone repository: {error_msg}"})
             raise
 
@@ -836,12 +865,38 @@ Co-Authored-By: DevFactory Pipeline <devfactory@astraforge.ai>
     def _create_feature_branch(self, identifier: str, mode: str, workspace_path: str, branch: str, stream: Callable):
         """Create feature branch"""
         stream({"event": "status", "message": f"Creating branch {branch}..."})
-        command = wrap_exec_command(
+
+        # First check if branch already exists
+        check_branch_cmd = wrap_exec_command(
             identifier, mode,
-            ["git", "checkout", "-b", branch],
-            cwd=workspace_path
+            ["git", "-C", workspace_path, "rev-parse", "--verify", branch]
         )
-        self.runner.run(command, allow_failure=True)
+        branch_exists = self.runner.run(check_branch_cmd, allow_failure=True)
+
+        if branch_exists.exit_code == 0:
+            # Branch exists, just check it out
+            stream({"event": "status", "message": f"Branch {branch} already exists, checking out..."})
+            checkout_cmd = wrap_exec_command(
+                identifier, mode,
+                ["git", "-C", workspace_path, "checkout", branch]
+            )
+            result = self.runner.run(checkout_cmd, allow_failure=True)
+            if result.exit_code != 0:
+                logger.warning(f"Failed to checkout existing branch {branch}: {result.stderr}")
+                stream({"event": "warning", "message": f"Failed to checkout branch {branch}"})
+        else:
+            # Branch doesn't exist, create it
+            create_cmd = wrap_exec_command(
+                identifier, mode,
+                ["git", "-C", workspace_path, "checkout", "-b", branch]
+            )
+            result = self.runner.run(create_cmd, allow_failure=True)
+            if result.exit_code != 0:
+                logger.error(f"Failed to create branch {branch}: {result.stderr}")
+                stream({"event": "error", "message": f"Failed to create branch {branch}: {result.stderr}"})
+                raise RuntimeError(f"Failed to create feature branch {branch}")
+
+        stream({"event": "status", "message": f"Branch {branch} ready"})
 
     def _restore_history_from_metadata(self, identifier: str, mode: str, workspace_path: str, history: str, stream: Callable):
         """Restore conversation history from previous pipeline run"""
