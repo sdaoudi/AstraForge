@@ -158,12 +158,12 @@ export function PipelinesTable({ pipelines, isLoading }: PipelinesTableProps) {
                         : "bg-blue-500"
                     )}
                     style={{
-                      width: `${(pipeline.summary.phases_completed / pipeline.summary.phases_total) * 100}%`
+                      width: `${pipeline.summary.phases_total > 0 ? (pipeline.summary.phases_completed / pipeline.summary.phases_total) * 100 : 0}%`
                     }}
                   />
                 </div>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  {Math.round((pipeline.summary.phases_completed / pipeline.summary.phases_total) * 100)}%
+                  {pipeline.summary.phases_total > 0 ? Math.round((pipeline.summary.phases_completed / pipeline.summary.phases_total) * 100) : 0}%
                 </span>
               </div>
 

@@ -76,10 +76,12 @@ export interface PipelineSummary {
 export interface Pipeline {
   request_id: string;
   workflow_template: string;
+  workflow_definition?: any; // Parsed workflow YAML/JSON
   validation_mode: ValidationMode;
   status: PipelineStatus;
   current_phase: string | null;
   phases: Phase[];
+  visited_phases?: string[]; // Execution history
   summary: PipelineSummary;
   prompt: string;
   project_repository: string;

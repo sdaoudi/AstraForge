@@ -452,6 +452,8 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
+        from django.db import IntegrityError
+
         request = self.context.get("request")
         workspace_uid = validated_data.pop("workspace_uid")
         try:
@@ -460,11 +462,20 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"workspace_uid": "Workspace not found."}
             ) from exc
-        return RepositoryLink.objects.create(
-            user=request.user,
-            workspace=workspace,
-            **validated_data,
-        )
+
+        try:
+            return RepositoryLink.objects.create(
+                user=request.user,
+                workspace=workspace,
+                **validated_data,
+            )
+        except IntegrityError as exc:
+            # Handle duplicate repository link
+            if "integrations_repositoryl_workspace_id_provider_re" in str(exc):
+                raise serializers.ValidationError(
+                    {"repository": f"This repository is already linked to this workspace."}
+                ) from exc
+            raise
 
     def _validate_token_permissions(
         self, provider: str, access_token: str, repository: str, base_url: str

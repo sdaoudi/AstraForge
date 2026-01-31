@@ -78,12 +78,99 @@ class PipelineViewSet(viewsets.ViewSet):
 
         Supports filtering by status, workflow_template, and date range.
         """
-        # TODO: Add filtering support
-        # For now, return empty list as we don't have user context
-        return Response({
-            "pipelines": [],
-            "total": 0,
-        })
+        try:
+            # Get all DevFactory requests
+            from astraforge.requests.models import RequestRecord
+
+            queryset = RequestRecord.objects.filter(source="devfactory")
+
+            # Apply filters if provided
+            status_filter = request.query_params.get("status")
+            if status_filter:
+                queryset = queryset.filter(state=status_filter)
+
+            workflow_filter = request.query_params.get("workflow_template")
+            if workflow_filter:
+                queryset = queryset.filter(metadata__pipeline__workflow_template=workflow_filter)
+
+            # Order by creation date (newest first)
+            queryset = queryset.order_by("-created_at")
+
+            # Pagination
+            page = int(request.query_params.get("page", 1))
+            page_size = int(request.query_params.get("page_size", 50))
+            start = (page - 1) * page_size
+            end = start + page_size
+
+            total = queryset.count()
+            records = queryset[start:end]
+
+            # Build pipeline list items
+            pipelines = []
+            for record in records:
+                pipeline = record.metadata.get("pipeline", {})
+                phases = pipeline.get("phases", [])
+
+                # Calculate summary
+                completed_phases = sum(1 for p in phases if p.get("status") == "completed")
+
+                # Calculate duration
+                started_at = None
+                for phase in phases:
+                    if phase.get("started_at"):
+                        started_at = phase["started_at"]
+                        break
+
+                duration_seconds = 0
+                if started_at:
+                    from datetime import datetime, timezone
+                    if pipeline.get("status") in ["completed", "failed", "cancelled"]:
+                        completed_phases_list = [p for p in phases if p.get("completed_at")]
+                        if completed_phases_list:
+                            last_completed = max(completed_phases_list, key=lambda p: p["completed_at"])
+                            started = datetime.fromisoformat(started_at)
+                            ended = datetime.fromisoformat(last_completed["completed_at"])
+                            duration_seconds = int((ended - started).total_seconds())
+                    else:
+                        started = datetime.fromisoformat(started_at)
+                        duration_seconds = int((datetime.now(timezone.utc) - started).total_seconds())
+
+                # Calculate cost
+                cost_usd = sum(p.get("metrics", {}).get("cost_usd", 0) for p in phases)
+
+                # Check if awaiting approval
+                awaiting_approval = any(p.get("status") == "awaiting_approval" for p in phases)
+
+                pipelines.append({
+                    "request_id": record.id,
+                    "workflow_template": pipeline.get("workflow_template", "unknown"),
+                    "status": pipeline.get("status", "pending"),
+                    "prompt": record.payload.get("description", "")[:200],
+                    "summary": {
+                        "phases_completed": completed_phases,
+                        "phases_total": len(phases),
+                        "duration_seconds": duration_seconds,
+                        "cost_usd": cost_usd,
+                        "awaiting_approval": awaiting_approval,
+                    },
+                    "created_at": record.created_at.isoformat(),
+                    "updated_at": record.updated_at.isoformat(),
+                })
+
+            return Response({
+                "pipelines": pipelines,
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+            })
+
+        except Exception as e:
+            logger.error(f"Failed to list pipelines: {e}")
+            return Response({
+                "pipelines": [],
+                "total": 0,
+                "error": str(e),
+            })
 
     def create(self, request):
         """
@@ -256,9 +343,42 @@ class PipelineViewSet(viewsets.ViewSet):
             "awaiting_approval": awaiting_approval,
         })
 
+        # Load workflow definition for graph visualization
+        workflow_definition = None
+        try:
+            from .dsl.parser import WorkflowParser
+            workflow_template_name = pipeline.get("workflow_template", "feature-simple")
+
+            # Load template from database
+            template = WorkflowTemplate.objects.get(name=workflow_template_name, is_active=True)
+
+            # Parse YAML to get workflow definition
+            parser = WorkflowParser()
+            workflow = parser.parse(template.template_yaml)
+
+            workflow_definition = {
+                "name": workflow.name,
+                "version": workflow.version,
+                "steps": [
+                    {
+                        "id": step.id,
+                        "name": step.name,
+                        "depends_on": step.depends_on,
+                        "on_success": step.on_success,
+                        "on_failure": step.on_failure,
+                    }
+                    for step in workflow.steps
+                ],
+            }
+        except Exception as e:
+            logger.warning(f"Failed to load workflow definition: {e}")
+
+        pipeline_data = PipelineStatusSerializer(pipeline).data
+        pipeline_data["workflow_definition"] = workflow_definition
+
         return Response({
             "summary": summary.data,
-            "pipeline": PipelineStatusSerializer(pipeline).data,
+            "pipeline": pipeline_data,
         })
 
     @action(detail=True, methods=["post"], url_path="approve/(?P<phase_id>[^/.]+)")

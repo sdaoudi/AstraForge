@@ -36,6 +36,7 @@ import {
 } from "../hooks/use-devfactory";
 import { WorkflowPhaseList } from "../components/workflow-phase-list";
 import { ApprovalCard } from "../components/approval-card";
+import { WorkflowGraphFlow } from "../components/workflow-graph-flow";
 import type { Phase } from "../types";
 
 function formatDuration(seconds: number): string {
@@ -239,17 +240,19 @@ export default function PipelineDetailPage() {
       {/* Main Content */}
       <div className="flex-1 overflow-hidden">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full p-8">
-          {/* Left: Phase List */}
-          <div className="lg:col-span-1 overflow-y-auto">
-            <Card className="home-card home-ring-soft rounded-2xl border border-white/10 bg-black/30">
+          {/* Left: Workflow Graph */}
+          <div className="lg:col-span-1">
+            <Card className="home-card home-ring-soft rounded-2xl border border-white/10 bg-black/30 h-full flex flex-col">
               <CardHeader className="border-b border-white/10">
                 <CardTitle className="text-lg">Workflow Phases</CardTitle>
-                <CardDescription>Track progress through each phase</CardDescription>
+                <CardDescription>Visual execution flow with retry tracking</CardDescription>
               </CardHeader>
-              <CardContent className="p-4">
-                <WorkflowPhaseList
+              <CardContent className="p-4 flex-1 overflow-hidden">
+                <WorkflowGraphFlow
                   phases={pipeline.phases}
-                  currentPhaseId={pipeline.current_phase}
+                  visitedPhases={pipeline.visited_phases || []}
+                  currentPhase={pipeline.current_phase}
+                  workflowDefinition={pipeline.workflow_definition || pipeline.metadata?.pipeline}
                   onPhaseClick={setSelectedPhase}
                 />
               </CardContent>
@@ -283,6 +286,7 @@ export default function PipelineDetailPage() {
                   </CardHeader>
 
                   <CardContent className="p-6">
+
                     {/* Overview Tab */}
                     <TabsContent value="overview" className="space-y-4">
                       <div>

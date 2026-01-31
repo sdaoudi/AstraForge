@@ -788,6 +788,16 @@ Co-Authored-By: DevFactory Pipeline <devfactory@astraforge.ai>
             stream({"event": "status", "message": f"Repository already exists at {target_path}"})
             return target_path
 
+        # If directory exists but is not a git repo, remove its contents
+        check_dir_cmd = wrap_exec_command(identifier, mode, ["test", "-d", target_path])
+        dir_result = self.runner.run(check_dir_cmd, allow_failure=True)
+        if dir_result.exit_code == 0:
+            # Directory exists but is not a git repo - clean up contents
+            stream({"event": "status", "message": f"Cleaning up non-git directory at {target_path}..."})
+            # Remove contents but not the directory itself (user may not have permission)
+            clean_cmd = wrap_exec_command(identifier, mode, ["find", target_path, "-mindepth", "1", "-delete"])
+            self.runner.run(clean_cmd, allow_failure=False)
+
         # Clone repository
         clone_cmd = wrap_exec_command(identifier, mode, ["git", "clone", repo_url, target_path])
 

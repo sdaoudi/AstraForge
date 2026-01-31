@@ -1,0 +1,77 @@
+/* Custom styling for React Flow workflow graph */
+
+/* Dark theme for React Flow */
+.react-flow {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+/* Controls styling */
+.react-flow__controls {
+  background: rgba(0, 0, 0, 0.8) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 0.5rem !important;
+}
+
+.react-flow__controls-button {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+
+.react-flow__controls-button:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: white !important;
+}
+
+.react-flow__controls-button:last-child {
+  border-bottom: none !important;
+}
+
+/* Minimap styling */
+.react-flow__minimap {
+  background: rgba(0, 0, 0, 0.8) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 0.5rem !important;
+}
+
+.react-flow__minimap-mask {
+  fill: rgba(59, 130, 246, 0.2) !important;
+  stroke: rgba(59, 130, 246, 0.5) !important;
+}
+
+/* Attribution */
+.react-flow__attribution {
+  background: rgba(0, 0, 0, 0.6) !important;
+  color: rgba(255, 255, 255, 0.4) !important;
+  padding: 0.25rem 0.5rem !important;
+  border-radius: 0.25rem !important;
+  font-size: 0.7rem !important;
+}
+
+.react-flow__attribution a {
+  color: rgba(255, 255, 255, 0.6) !important;
+}
+
+.react-flow__attribution a:hover {
+  color: rgba(255, 255, 255, 0.9) !important;
+}
+
+/* Edge labels */
+.react-flow__edge-textbg {
+  fill: #1f2937 !important;
+}
+
+.react-flow__edge-text {
+  fill: #9ca3af !important;
+  font-size: 10px !important;
+}
+
+/* Selection styling */
+.react-flow__node.selected {
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.5) !important;
+}
+
+/* Panel background */
+.react-flow__panel {
+  color: white !important;
+}

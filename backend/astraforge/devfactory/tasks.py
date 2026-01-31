@@ -144,7 +144,7 @@ def execute_pipeline_task(self, request_id: str):
 
         # Save workspace reference for potential resume
         request.metadata["workspace_ref"] = workspace.ref
-        repository.update(request)
+        repository.save(request)
 
         logger.info(f"Running pipeline for request {request_id}")
         outcome = orchestrator.run_pipeline(
@@ -354,7 +354,7 @@ def resume_pipeline_task(self, request_id: str):
 
         # 11. Update request state
         request.state = RequestState.EXECUTING
-        repository.update(request)
+        repository.save(request)
 
         # 12. Run pipeline from the resume point
         outcome = orchestrator.run_pipeline(
@@ -378,7 +378,7 @@ def resume_pipeline_task(self, request_id: str):
             request.state = RequestState.FAILED
             request.metadata["pipeline"]["status"] = "failed"
 
-        repository.update(request)
+        repository.save(request)
 
         # 14. Cleanup (if not keeping workspace alive)
         if not os.getenv("KEEP_WORKSPACE_ALIVE", "0") == "1":
@@ -403,7 +403,7 @@ def resume_pipeline_task(self, request_id: str):
             if "pipeline" in request.metadata:
                 request.metadata["pipeline"]["status"] = "failed"
                 request.metadata["pipeline"]["error"] = str(exc)
-            repository.update(request)
+            repository.save(request)
 
         # Attempt cleanup
         if orchestrator and 'workspace' in locals():
