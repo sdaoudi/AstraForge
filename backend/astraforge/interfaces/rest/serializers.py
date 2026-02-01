@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import serializers
@@ -516,38 +518,43 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
             "Accept": "application/vnd.github.v3+json",
         }
 
-        # 1. Verify token is valid and get scopes
+        # 1. Verify token is valid and get scopes (classic PATs only)
         response = requests.get(f"{api_base}/user", headers=headers, timeout=10)
 
         if response.status_code == 401:
             return "Invalid token: Authentication failed"
-        elif response.status_code == 403:
-            return "Token is valid but has insufficient permissions"
-        elif response.status_code != 200:
+        elif response.status_code not in (200, 403):
             return f"Failed to validate token (HTTP {response.status_code})"
 
-        # Check scopes from response headers
+        # Check scopes from response headers (fine-grained PATs return none)
         scopes = response.headers.get("X-OAuth-Scopes", "")
         scope_list = [s.strip() for s in scopes.split(",") if s.strip()]
 
-        # Required scopes: 'repo' for full repository access
-        if "repo" not in scope_list:
-            return (
-                f"Token missing required 'repo' scope. "
-                f"Current scopes: {', '.join(scope_list) or 'none'}. "
-                f"Please create a new token with 'repo' scope enabled."
-            )
+        if scope_list:
+            # Required scopes for classic PATs: 'repo' or 'public_repo'
+            required_scopes = {"repo", "public_repo"}
+            if not any(scope in required_scopes for scope in scope_list):
+                return (
+                    "Token missing required scope. "
+                    f"Current scopes: {', '.join(scope_list)}. "
+                    "Please enable 'repo' (or 'public_repo' for public-only access)."
+                )
 
         # 2. Verify access to the specific repository
         try:
+            repository_path = self._normalize_repository_for_api(
+                RepositoryLink.Provider.GITHUB, repository
+            )
             repo_response = requests.get(
-                f"{api_base}/repos/{repository}",
+                f"{api_base}/repos/{repository_path}",
                 headers=headers,
                 timeout=10
             )
 
             if repo_response.status_code == 404:
-                return f"Repository '{repository}' not found or token lacks access"
+                return (
+                    f"Repository '{repository_path}' not found or token lacks access"
+                )
             elif repo_response.status_code != 200:
                 return f"Cannot access repository (HTTP {repo_response.status_code})"
 
@@ -608,7 +615,10 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
         try:
             # Encode project path
             from urllib.parse import quote
-            encoded_repo = quote(repository, safe="")
+            repository_path = self._normalize_repository_for_api(
+                RepositoryLink.Provider.GITLAB, repository
+            )
+            encoded_repo = quote(repository_path, safe="")
 
             repo_response = requests.get(
                 f"{api_base}/projects/{encoded_repo}",
@@ -617,7 +627,9 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
             )
 
             if repo_response.status_code == 404:
-                return f"Repository '{repository}' not found or token lacks access"
+                return (
+                    f"Repository '{repository_path}' not found or token lacks access"
+                )
             elif repo_response.status_code != 200:
                 return f"Cannot access repository (HTTP {repo_response.status_code})"
 
@@ -643,6 +655,34 @@ class RepositoryLinkSerializer(serializers.ModelSerializer):
             pass
 
         return None
+
+    def _normalize_repository_for_api(self, provider: str, repository: str) -> str:
+        repo = (repository or "").strip()
+        if not repo:
+            return repo
+
+        if repo.startswith("git@"):
+            _, _, repo = repo.partition(":")
+        else:
+            parsed = urlparse(repo)
+            if parsed.scheme and parsed.netloc:
+                repo = parsed.path
+            elif "/" in repo and "." in repo.split("/")[0]:
+                repo = repo.split("/", 1)[1]
+
+        repo = repo.lstrip("/")
+        if repo.endswith(".git"):
+            repo = repo[:-4]
+
+        if provider == RepositoryLink.Provider.GITHUB:
+            parts = [part for part in repo.split("/") if part]
+            if len(parts) >= 2:
+                repo = "/".join(parts[:2])
+        elif provider == RepositoryLink.Provider.GITLAB:
+            if "/-/" in repo:
+                repo = repo.split("/-/")[0]
+
+        return repo
 
     def get_workspace(self, obj: RepositoryLink) -> dict[str, str] | None:
         if not obj.workspace_id:

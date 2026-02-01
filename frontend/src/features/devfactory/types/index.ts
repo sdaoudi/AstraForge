@@ -150,6 +150,10 @@ export interface CreatePipelineInput {
   project_branch: string;
   workspace_uid?: string; // Optional: defaults to user's active workspace
   attachments?: File[];
+  llmProvider?: "openai" | "ollama" | "google" | "azure_openai";
+  llmModel?: string;
+  reasoningEffort?: "low" | "medium" | "high";
+  reasoningCheck?: boolean;
 }
 
 export interface ApprovalDecision {

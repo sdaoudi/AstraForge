@@ -40,6 +40,7 @@ class CodexAgentWrapper(BaseAgentWrapper):
         model: str,
         provider: str,
         reasoning_effort: str = "high",
+        reasoning_check: bool | None = None,
         stream: Callable,
     ) -> AgentOutcome:
         """
@@ -63,6 +64,13 @@ class CodexAgentWrapper(BaseAgentWrapper):
         try:
             # Create a mock Request object with the prompt and LLM config
             # This allows us to use CodexWorkspaceOperator's _codex_command() method
+            llm_config: Dict[str, Any] = {
+                "provider": provider,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+            }
+            if reasoning_check is not None:
+                llm_config["reasoning_check"] = reasoning_check
             request = Request(
                 id="devfactory-phase",
                 user_id="devfactory",
@@ -75,11 +83,7 @@ class CodexAgentWrapper(BaseAgentWrapper):
                     context={},
                 ),
                 metadata={
-                    "llm": {
-                        "provider": provider,
-                        "model": model,
-                        "reasoning_effort": reasoning_effort,
-                    }
+                    "llm": llm_config
                 }
             )
 

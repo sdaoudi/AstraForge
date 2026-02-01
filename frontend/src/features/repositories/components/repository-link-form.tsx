@@ -143,7 +143,7 @@ export function RepositoryLinkForm() {
             </label>
             <Input
               id="repository"
-              placeholder="org/project"
+              placeholder="org/project or https://github.com/org/project"
               className={inputClassName}
               {...form.register("repository")}
             />

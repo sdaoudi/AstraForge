@@ -838,6 +838,9 @@ export async function fetchDevFactoryPipeline(requestId: string): Promise<{ summ
  */
 export async function createDevFactoryPipeline(input: CreatePipelineInput): Promise<{ request_id: string; status: string; workspace_uid: string }> {
   await ensureCsrfToken();
+  const trimmedModel = input.llmModel?.trim() ?? "";
+  const hasProvider = Boolean(input.llmProvider);
+  const shouldSendReasoning = hasProvider && input.reasoningCheck;
 
   const response = await apiClient.post<{ request_id: string; status: string; workspace_uid: string }>(
     "/devfactory/pipelines/",
@@ -848,7 +851,11 @@ export async function createDevFactoryPipeline(input: CreatePipelineInput): Prom
       project_repository: input.project_repository,
       project_branch: input.project_branch,
       workspace_uid: input.workspace_uid, // Optional: workspace scoping
-      attachments: [] // TODO: File upload support to be added in V1.1
+      attachments: [], // TODO: File upload support to be added in V1.1
+      ...(hasProvider ? { llm_provider: input.llmProvider } : {}),
+      ...(hasProvider && trimmedModel ? { llm_model: trimmedModel } : {}),
+      ...(shouldSendReasoning ? { reasoning_effort: input.reasoningEffort ?? "high" } : {}),
+      ...(input.llmProvider === "ollama" ? { reasoning_check: input.reasoningCheck } : {})
     }
   );
   return response.data;
@@ -902,6 +909,20 @@ export async function cancelDevFactoryPipeline(requestId: string, reason?: strin
   const response = await apiClient.post<{ status: string }>(
     `/devfactory/pipelines/${encodeURIComponent(requestId)}/cancel/`,
     { reason }
+  );
+  return response.data;
+}
+
+/**
+ * Relaunch a pipeline from the beginning
+ */
+export async function relaunchDevFactoryPipeline(
+  requestId: string
+): Promise<{ request_id: string; status: string; workspace_uid: string }> {
+  await ensureCsrfToken();
+  const response = await apiClient.post<{ request_id: string; status: string; workspace_uid: string }>(
+    `/devfactory/pipelines/${encodeURIComponent(requestId)}/relaunch/`,
+    {}
   );
   return response.data;
 }

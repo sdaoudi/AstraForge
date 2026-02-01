@@ -16,6 +16,7 @@ from astraforge.domain.models.request import Request
 from astraforge.domain.models.workspace import CommandResult, ExecutionOutcome, WorkspaceContext
 from astraforge.domain.providers.interfaces import Provisioner, WorkspaceOperator
 from astraforge.infrastructure.cpu_usage import build_cpu_probe_script, parse_cpu_usage_payload
+from astraforge.infrastructure.workspaces.repository_utils import normalize_repository_reference
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from astraforge.accounts.models import Workspace
@@ -469,7 +470,10 @@ class BaseAgentWorkspaceOperator(WorkspaceOperator):
             except Exception:
                 pass
 
-        if repository.startswith(("http://", "https://")):
+        repository = normalize_repository_reference(repository, base_url)
+
+        repo_lower = repository.lower()
+        if repo_lower.startswith(("http://", "https://", "ssh://")) or repository.startswith("git@"):
             repo_url = repository if repository.endswith(".git") else f"{repository}.git"
         elif repository:
             suffix = "" if repository.endswith(".git") else ".git"

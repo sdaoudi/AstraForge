@@ -38,6 +38,8 @@ class ClaudeCodeAgentWrapper(BaseAgentWrapper):
         *,
         model: str,
         provider: str,
+        reasoning_effort: str = "high",
+        reasoning_check: bool | None = None,
         stream: Callable,
     ) -> AgentOutcome:
         """

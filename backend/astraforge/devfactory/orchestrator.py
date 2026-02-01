@@ -13,6 +13,7 @@ from astraforge.domain.models.request import Request
 from astraforge.domain.models.workspace import WorkspaceContext
 from astraforge.domain.providers.interfaces import Provisioner, WorkspaceOperator
 from astraforge.infrastructure.workspaces.codex import CommandRunner
+from astraforge.infrastructure.workspaces.repository_utils import normalize_repository_reference
 from .agents.base import AgentWrapper, AgentOutcome
 from .dsl.parser import WorkflowDefinition
 from .state_machine import StateMachine
@@ -382,6 +383,10 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
 
         # 5. Execute agent
         phase_start = time.time()
+        llm_config = request.metadata.get("llm", {}) if isinstance(request.metadata, dict) else {}
+        reasoning_check = None
+        if isinstance(llm_config, dict):
+            reasoning_check = llm_config.get("reasoning_check")
         outcome = agent.run(
             workspace=workspace,
             prompt=prompt,
@@ -389,6 +394,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
             model=phase.model,
             provider=phase.provider,
             reasoning_effort=phase.reasoning_effort,
+            reasoning_check=reasoning_check,
             stream=stream,
         )
         phase_duration = int(time.time() - phase_start)
@@ -777,7 +783,10 @@ Co-Authored-By: DevFactory Pipeline <devfactory@astraforge.ai>
         base_url = (project.get("base_url") or default_base).rstrip("/")
 
         # Construct repo URL
-        if repository.startswith(("http://", "https://")):
+        repository = normalize_repository_reference(repository, base_url)
+
+        repo_lower = repository.lower()
+        if repo_lower.startswith(("http://", "https://", "ssh://")) or repository.startswith("git@"):
             repo_url = repository if repository.endswith(".git") else f"{repository}.git"
         elif repository:
             suffix = "" if repository.endswith(".git") else ".git"
@@ -918,4 +927,3 @@ Co-Authored-By: DevFactory Pipeline <devfactory@astraforge.ai>
         self.runner.run(command, allow_failure=True)
 
         stream({"event": "status", "message": "History restored successfully"})
-

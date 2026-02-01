@@ -33,9 +33,9 @@ spec:
             - configMapRef:
                 name: astraforge-backend-env
           command:
-            - python
-            - manage.py
-            - migrate
+            - /bin/sh
+            - -c
+            - python manage.py migrate && python manage.py load_workflow_templates
       containers:
         - name: backend
           image: astraforge:local

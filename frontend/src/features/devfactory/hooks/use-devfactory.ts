@@ -13,6 +13,7 @@ import {
   pauseDevFactoryPipeline,
   resumeDevFactoryPipeline,
   cancelDevFactoryPipeline,
+  relaunchDevFactoryPipeline,
   fetchDevFactoryWorkflows,
   fetchDevFactoryArtifacts,
   fetchDevFactoryDiff,
@@ -178,6 +179,20 @@ export function useCancelPipeline() {
       cancelDevFactoryPipeline(requestId, reason),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ["devfactory", "pipeline", variables.requestId] });
+      queryClient.invalidateQueries({ queryKey: ["devfactory", "pipelines"] });
+    }
+  });
+}
+
+/**
+ * Relaunch a pipeline (mutation)
+ */
+export function useRelaunchPipeline() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (requestId: string) => relaunchDevFactoryPipeline(requestId),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["devfactory", "pipelines"] });
     }
   });

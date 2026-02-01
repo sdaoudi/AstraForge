@@ -1,6 +1,6 @@
 # AstraForge Architecture Overview
 
-AstraForge is an AI-assisted DevOps orchestrator that translates natural language requests into code changes, captures human approvals, and opens merge requests with automated review feedback. Requests now carry the raw user prompt end-to-end: the API stores it with minimal normalization, immediately queues workspace execution, and streams every event back to the client. The platform is organized as a polyglot monorepo with clear boundaries between domain logic, adapters, and infrastructure to support a modular, production-ready deployment.
+AstraForge is an AI-assisted DevOps orchestrator that translates natural language requests into code changes, captures human approvals, and opens merge requests with automated review feedback. Requests now carry the raw user prompt end-to-end: the API stores it with minimal normalization, immediately queues workspace execution, and streams every event back to the client. DevFactory pipelines publish the same run log events to Redis so the pipeline detail view can stream progress over SSE. The platform is organized as a polyglot monorepo with clear boundaries between domain logic, adapters, and infrastructure to support a modular, production-ready deployment.
 
 ```mermaid
 flowchart TD
@@ -15,6 +15,7 @@ flowchart TD
         API["DRF API"]
         AccessCtrl["Access Control & Waitlist"]
         ActivityFeed["Activity Log Feed<br/>Paginated timeline"]
+        DevFactory["DevFactory Pipelines"]
         SandboxAPI["Sandbox Orchestrator"]
         ComputerUseRunner["Computer-Use Runner"]
         ComputerUsePolicy["Computer-Use Policy Gate"]
@@ -61,6 +62,7 @@ flowchart TD
     FE -->|HTTP + SSE| API
     API --> AccessCtrl
     API --> ActivityFeed
+    API --> DevFactory
     API --> WorkspaceStore
     API --> RepoLinks
     ComputerUseWorker --> ComputerUseRunner
@@ -76,6 +78,7 @@ flowchart TD
     ComputerUseWorker --> PG
     ComputerUseWorker --> RedisStore
     API --> Worker
+    DevFactory --> Worker
     Beat --> Worker
     Worker --> Reaper
     Reaper --> SandboxMgr

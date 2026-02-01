@@ -8,8 +8,8 @@ from typing import Dict, Any
 from celery import shared_task
 
 from astraforge.domain.models.request import Request, RequestState
+from astraforge.bootstrap import container
 from astraforge.infrastructure.repositories.db import DjangoRequestRepository
-from astraforge.infrastructure.event_bus import redis_streams
 from astraforge.infrastructure.provisioners.docker import DockerProvisioner
 from astraforge.infrastructure.provisioners.k8s import KubernetesProvisioner
 from astraforge.infrastructure.workspaces.codex import CommandRunner
@@ -34,11 +34,44 @@ def get_provisioner():
         return DockerProvisioner()
 
 
-def publish_event(request_id: str, event: Dict[str, Any]):
-    """Publish event to event bus for streaming"""
-    # This will be called by the orchestrator's stream callback
-    logger.debug(f"Event published for {request_id}: {event.get('event')}")
-    # Events are published via RunLogStreamer in the task
+def _normalize_run_log_event(
+    event: Dict[str, Any],
+    *,
+    request_id: str,
+    run_id: str | None = None,
+) -> Dict[str, Any]:
+    payload = dict(event)
+    if "type" not in payload and "event" in payload:
+        payload["type"] = payload["event"]
+    payload.setdefault("request_id", request_id)
+    if run_id:
+        payload.setdefault("run_id", run_id)
+    return payload
+
+
+def _apply_llm_overrides(workflow, llm_config: Dict[str, Any]) -> None:
+    if not isinstance(llm_config, dict):
+        return
+    provider = (llm_config.get("provider") or "").strip()
+    model = (llm_config.get("model") or "").strip()
+    reasoning_effort = (llm_config.get("reasoning_effort") or "").strip()
+    if not provider and not model and not reasoning_effort:
+        return
+
+    if provider:
+        workflow.defaults.provider = provider
+    if model:
+        workflow.defaults.model = model
+    if reasoning_effort:
+        workflow.defaults.reasoning_effort = reasoning_effort
+
+    for phase in workflow.steps:
+        if provider:
+            phase.provider = provider
+        if model:
+            phase.model = model
+        if reasoning_effort:
+            phase.reasoning_effort = reasoning_effort
 
 
 @shared_task(bind=True, max_retries=3)
@@ -89,16 +122,18 @@ def execute_pipeline_task(self, request_id: str):
         # 3. Parse workflow
         parser = WorkflowParser()
         workflow = parser.parse(template.template_yaml)
+        _apply_llm_overrides(workflow, request.metadata.get("llm", {}))
 
         logger.info(f"Loaded workflow '{workflow.name}' v{workflow.version} with {len(workflow.steps)} phases")
 
         # 4. Initialize event streaming
         run_id = str(uuid.uuid4())
-        streamer = redis_streams.from_env()
+        run_log = container.resolve_run_log()
 
         # Helper to publish events with request_id
         def publish_event(event: Dict[str, Any]) -> None:
-            streamer.publish(request.id, event)
+            payload = _normalize_run_log_event(event, request_id=request.id, run_id=run_id)
+            run_log.publish(request.id, payload)
 
         # 5. Initialize components
         provisioner = get_provisioner()
@@ -261,6 +296,7 @@ def resume_pipeline_task(self, request_id: str):
         # 4. Parse workflow
         parser = WorkflowParser()
         workflow = parser.parse(template.template_yaml)
+        _apply_llm_overrides(workflow, request.metadata.get("llm", {}))
 
         logger.info(f"Loaded workflow '{workflow.name}' v{workflow.version}")
 
@@ -316,12 +352,11 @@ def resume_pipeline_task(self, request_id: str):
 
         # 8. Initialize event streaming
         run_id = str(uuid.uuid4())
-        streamer = redis_streams.from_env()
+        run_log = container.resolve_run_log()
 
         def publish_event(event: Dict[str, Any]) -> None:
-            event["request_id"] = request_id
-            event["run_id"] = run_id
-            streamer.publish(f"devfactory:{request_id}", event)
+            payload = _normalize_run_log_event(event, request_id=request_id, run_id=run_id)
+            run_log.publish(request_id, payload)
 
         # 9. Initialize agents, artifacts, approval handler
         runner = CommandRunner()

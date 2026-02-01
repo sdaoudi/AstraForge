@@ -5,7 +5,7 @@
  */
 
 import { useState, useMemo } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { toast } from "sonner";
@@ -28,13 +28,30 @@ import { useRepositoryLinks } from "@/features/repositories/hooks/use-repository
 import { useWorkspace } from "@/features/workspaces/workspace-context";
 import type { ValidationMode } from "../types";
 import { getErrorMessage } from "../utils/get-error-message";
+import {
+  LLMSelectionFields,
+  llmProviders,
+  reasoningEfforts
+} from "@/features/chat/components/llm-selection-fields";
 
 const createPipelineSchema = z.object({
   workflow_template: z.string().min(1, "Please select a workflow template"),
   prompt: z.string().min(10, "Prompt must be at least 10 characters"),
   validation_mode: z.enum(["YOLO", "YOLO_LIGHT", "VALIDATION"]),
   repository_id: z.string().min(1, "Please select a repository"),
-  project_branch: z.string().min(1, "Branch name is required")
+  project_branch: z.string().min(1, "Branch name is required"),
+  llmProvider: z.union([z.literal(""), z.enum(llmProviders)]),
+  llmModel: z.string().max(120, "Model is too long").optional(),
+  reasoningEffort: z.enum(reasoningEfforts).default("high"),
+  reasoningCheck: z.boolean().default(true)
+}).superRefine((data, ctx) => {
+  if (data.llmModel?.trim() && !data.llmProvider) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["llmProvider"],
+      message: "Select a provider to set a model override"
+    });
+  }
 });
 
 type FormData = z.infer<typeof createPipelineSchema>;
@@ -60,12 +77,17 @@ export function CreatePipelineDialog({ open, onOpenChange, onSuccess }: CreatePi
     formState: { errors },
     setValue,
     watch,
-    reset
+    reset,
+    control
   } = useForm<FormData>({
     resolver: zodResolver(createPipelineSchema),
     defaultValues: {
       validation_mode: "YOLO_LIGHT",
-      project_branch: "main"
+      project_branch: "main",
+      llmProvider: "",
+      llmModel: "",
+      reasoningEffort: "high",
+      reasoningCheck: true
     }
   });
 
@@ -102,8 +124,34 @@ export function CreatePipelineDialog({ open, onOpenChange, onSuccess }: CreatePi
       }
 
       // Construct the repository URL
-      const baseUrl = selectedRepository.base_url || "https://github.com";
-      const repoUrl = `${baseUrl}/${selectedRepository.repository}.git`;
+      const rawRepository = selectedRepository.repository.trim();
+      const baseUrl = (selectedRepository.base_url || "https://github.com").replace(/\/$/, "");
+      let repoUrl = rawRepository;
+      const hasScheme = /^https?:\/\//i.test(rawRepository);
+      if (!hasScheme) {
+        const cleanedRepo = rawRepository.replace(/^\/+/, "");
+        const hostSegment = cleanedRepo.split("/")[0] || "";
+        if (hostSegment.includes(".") || hostSegment.includes(":")) {
+          let scheme = "https";
+          try {
+            scheme = new URL(baseUrl).protocol.replace(":", "") || scheme;
+          } catch {
+            // Keep https fallback when base URL is not parseable.
+          }
+          repoUrl = `${scheme}://${cleanedRepo}`;
+        } else {
+          repoUrl = `${baseUrl}/${cleanedRepo}`;
+        }
+      }
+      if (!repoUrl.endsWith(".git")) {
+        repoUrl = `${repoUrl}.git`;
+      }
+
+      const llmProvider = data.llmProvider || undefined;
+      const llmModel = data.llmModel?.trim() || undefined;
+      const reasoningEffort = data.reasoningEffort;
+      const reasoningCheck = data.reasoningCheck;
+      const shouldSendReasoning = Boolean(llmProvider && reasoningCheck);
 
       const result = await createMutation.mutateAsync({
         workflow_template: data.workflow_template,
@@ -112,7 +160,11 @@ export function CreatePipelineDialog({ open, onOpenChange, onSuccess }: CreatePi
         project_repository: repoUrl,
         project_branch: data.project_branch,
         workspace_uid: activeWorkspace?.uid, // Use active workspace for scoping
-        attachments
+        attachments,
+        ...(llmProvider ? { llmProvider } : {}),
+        ...(llmProvider && llmModel ? { llmModel } : {}),
+        ...(shouldSendReasoning ? { reasoningEffort } : {}),
+        ...(llmProvider === "ollama" ? { reasoningCheck } : {})
       });
 
       toast.success("Pipeline created successfully!", {
@@ -233,6 +285,38 @@ export function CreatePipelineDialog({ open, onOpenChange, onSuccess }: CreatePi
             </Select>
             {errors.validation_mode && (
               <p className="text-sm text-destructive">{errors.validation_mode.message}</p>
+            )}
+          </div>
+
+          {/* LLM Settings */}
+          <div className="space-y-2">
+            <Label htmlFor="llm-provider">Model & Provider (Optional)</Label>
+            <Controller
+              name="llmProvider"
+              control={control}
+              render={({ field }) => (
+                <LLMSelectionFields
+                  provider={field.value}
+                  onProviderChange={field.onChange}
+                  model={watch("llmModel") || ""}
+                  onModelChange={(val) => setValue("llmModel", val)}
+                  reasoningCheck={watch("reasoningCheck")}
+                  onReasoningCheckChange={(val) => setValue("reasoningCheck", val)}
+                  reasoningEffort={watch("reasoningEffort")}
+                  onReasoningEffortChange={(val) => setValue("reasoningEffort", val)}
+                  disabled={createMutation.isPending}
+                  compact
+                />
+              )}
+            />
+            <p className="text-xs text-muted-foreground">
+              Optionally override the provider and model for all pipeline phases.
+            </p>
+            {errors.llmProvider && (
+              <p className="text-sm text-destructive">{errors.llmProvider.message}</p>
+            )}
+            {errors.llmModel && (
+              <p className="text-sm text-destructive">{errors.llmModel.message}</p>
             )}
           </div>
 

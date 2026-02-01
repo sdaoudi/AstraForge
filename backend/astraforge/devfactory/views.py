@@ -12,6 +12,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 
 from astraforge.domain.models.request import Request, RequestPayload, RequestState
 from .models import WorkflowTemplate
+from .relaunch import build_relaunch_request
 from .serializers import (
     WorkflowTemplateSerializer,
     PipelineStatusSerializer,
@@ -227,7 +228,11 @@ class PipelineViewSet(viewsets.ViewSet):
             "project_repository": "owner/repo",
             "project_branch": "main",
             "workspace_uid": "abc123",  # Optional, defaults to user's default workspace
-            "attachments": []
+            "attachments": [],
+            "llm_provider": "openai",  # Optional overrides
+            "llm_model": "gpt-4o",
+            "reasoning_effort": "high",
+            "reasoning_check": true
         }
         """
         serializer = CreatePipelineSerializer(data=request.data)
@@ -282,6 +287,20 @@ class PipelineViewSet(viewsets.ViewSet):
             if repo_link.base_url:
                 project_metadata["base_url"] = repo_link.base_url
 
+        llm_provider = (data.get("llm_provider") or "").strip().lower()
+        llm_model = (data.get("llm_model") or "").strip()
+        reasoning_effort = (data.get("reasoning_effort") or "").strip().lower()
+        reasoning_check = data.get("reasoning_check")
+        llm_config: dict[str, object] = {}
+        if llm_provider:
+            llm_config["provider"] = llm_provider
+        if llm_model:
+            llm_config["model"] = llm_model
+        if reasoning_effort:
+            llm_config["reasoning_effort"] = reasoning_effort
+        if reasoning_check is not None:
+            llm_config["reasoning_check"] = reasoning_check
+
         # Create request with workspace.uid as tenant_id
         req = Request(
             id=self._generate_id(),
@@ -307,6 +326,7 @@ class PipelineViewSet(viewsets.ViewSet):
                     "validation_gates": {},
                     "status": "pending",
                 },
+                **({"llm": llm_config} if llm_config else {}),
             },
         )
 
@@ -665,6 +685,66 @@ class PipelineViewSet(viewsets.ViewSet):
 
             logger.info(f"Pipeline {req.id} started")
             return Response({"status": "started", "request_id": req.id})
+
+    @action(detail=True, methods=["post"])
+    def relaunch(self, request, pk=None):
+        """
+        Relaunch a pipeline from the beginning using the same prompt and settings.
+        """
+        # Check workspace access
+        from astraforge.accounts.models import Workspace
+        from rest_framework.exceptions import PermissionDenied
+
+        allowed_uids = Workspace.allowed_uids_for_user(request.user)
+
+        try:
+            source = self.repository.get(pk)
+        except Exception:
+            return Response(
+                {"error": "Pipeline not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Verify user has access to this pipeline's workspace
+        if source.tenant_id not in allowed_uids:
+            raise PermissionDenied("You do not have access to this workspace.")
+
+        try:
+            relaunch_request = build_relaunch_request(
+                source,
+                new_id=self._generate_id(),
+                user_id=request.user.id,
+                sender=request.user.email,
+            )
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        self.repository.save(relaunch_request)
+
+        from .tasks import execute_pipeline_task
+
+        def queue_pipeline():
+            execute_pipeline_task.delay(relaunch_request.id)
+            logger.info(
+                "Pipeline %s relaunched from %s",
+                relaunch_request.id,
+                source.id,
+            )
+
+        transaction.on_commit(queue_pipeline)
+
+        pipeline = relaunch_request.metadata.get("pipeline", {})
+
+        return Response(
+            {
+                "request_id": relaunch_request.id,
+                "workflow_template": pipeline.get("workflow_template", "unknown"),
+                "validation_mode": pipeline.get("validation_mode", "yolo_light"),
+                "workspace_uid": relaunch_request.tenant_id,
+                "status": "queued",
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
     @action(detail=True, methods=["post"])
     def pause(self, request, pk=None):

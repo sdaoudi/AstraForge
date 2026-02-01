@@ -1,0 +1,35 @@
+# Repository Links
+
+Repository links let AstraForge clone, branch, and open pull requests against your code. You will need an access token for the provider you plan to use.
+
+## Repository format
+
+Use `owner/repo` or a full clone URL (`https://...` or `git@...`). GitHub and GitLab links will normalize URLs to the repository path during validation.
+
+## GitHub tokens
+
+### Recommended: fine-grained PAT
+
+1. GitHub > **Settings** > **Developer settings** > **Personal access tokens** > **Fine-grained tokens** > **Generate new token**.
+2. **Repository access**: choose **Only select repositories** (least privilege) or **All repositories**.
+3. **Permissions**:
+   - **Contents**: Read and write (required for branches/commits)
+   - **Pull requests**: Read and write (required to open/update PRs)
+   - **Metadata**: Read-only (required)
+   - **Commit statuses**: Read and write (only if you want the agent to update CI statuses)
+
+Fine-grained tokens typically start with `github_pat_` and are supported for repository links.
+
+### Classic PAT (legacy)
+
+1. GitHub > **Settings** > **Developer settings** > **Personal access tokens** > **Tokens (classic)**.
+2. Select **repo** (or **public_repo** for public-only access).
+
+## GitLab tokens
+
+1. GitLab > **User settings** > **Access Tokens** > **Add new token**.
+2. Choose an expiration date and select **write_repository** or **api** scope.
+
+## Using the token
+
+Copy the token once and store it securely. Paste it into the Repository Link form in the UI or send it as the `access_token` field when creating a repository link via the API.

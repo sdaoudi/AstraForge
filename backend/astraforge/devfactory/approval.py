@@ -117,6 +117,7 @@ class ApprovalGateHandler:
         # Update validation gate in metadata
         pipeline = request.metadata.get("pipeline", {})
         pipeline["validation_gates"][phase.id] = {
+            "phase_id": phase.id,
             "status": "pending",
             "action": None,
             "feedback": None,
@@ -217,6 +218,7 @@ class ApprovalGateHandler:
         # Update gate status
         pipeline = request.metadata.get("pipeline", {})
         gate = pipeline["validation_gates"].get(phase.id, {})
+        gate["phase_id"] = phase.id
         gate["status"] = "timeout"
         gate["timeout_action"] = on_timeout
         pipeline["validation_gates"][phase.id] = gate
@@ -309,6 +311,7 @@ class ApprovalGateHandler:
         pipeline = request.metadata.get("pipeline", {})
         gate = pipeline["validation_gates"].get(phase_id, {})
 
+        gate["phase_id"] = phase_id
         gate["status"] = "decided"
         gate["action"] = decision.action
         gate["feedback"] = decision.comments

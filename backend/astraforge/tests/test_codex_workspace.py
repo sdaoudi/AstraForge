@@ -326,6 +326,25 @@ def test_clone_uses_github_default_base():
     assert clone_commands[0][2] == "https://github.com/octo/repo.git"
 
 
+def test_clone_normalizes_prefixed_repository_url():
+    runner = _WorkspaceRunner()
+    events: list[dict[str, str]] = []
+    operator = CodexWorkspaceOperator(provisioner=_DummyProvisioner(), runner=runner)
+
+    path = operator._clone_repository(
+        "local",
+        "local",
+        {"repository": "https://github.com/https://github.com/octo/repo"},
+        events.append,
+        target_path="/workspace",
+    )
+
+    clone_commands = [cmd for cmd in runner.commands if cmd[:2] == ["git", "clone"]]
+    assert path == "/workspace"
+    assert clone_commands
+    assert clone_commands[0][2] == "https://github.com/octo/repo.git"
+
+
 def test_wrap_exec_includes_namespace_for_k8s():
     operator = CodexWorkspaceOperator(provisioner=_DummyProvisioner())
 

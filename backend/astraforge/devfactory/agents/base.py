@@ -50,6 +50,7 @@ class AgentWrapper(Protocol):
         model: str,
         provider: str,
         reasoning_effort: str = "high",
+        reasoning_check: Optional[bool] = None,
         stream: Callable,
     ) -> AgentOutcome:
         """
@@ -62,6 +63,7 @@ class AgentWrapper(Protocol):
             model: LLM model to use (e.g., "gpt-5.2", "claude-sonnet-4.5")
             provider: LLM provider (e.g., "azure", "anthropic")
             reasoning_effort: Reasoning effort level (e.g., "high", "medium", "low")
+            reasoning_check: Optional reasoning toggle (primarily for Ollama)
             stream: Callback for streaming events
 
         Returns:

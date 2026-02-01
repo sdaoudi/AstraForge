@@ -4,7 +4,7 @@
  * Detailed view of a single pipeline with phases, tabs, and approval controls.
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -13,6 +13,7 @@ import {
   Pause,
   XCircle,
   RefreshCw,
+  RotateCcw,
   CheckCircle2,
   Loader2,
   Clock,
@@ -32,20 +33,29 @@ import {
   useMetrics,
   usePausePipeline,
   useResumePipeline,
-  useCancelPipeline
+  useCancelPipeline,
+  useRelaunchPipeline
 } from "../hooks/use-devfactory";
 import { ApprovalCard } from "../components/approval-card";
 import { WorkflowGraphFlow } from "../components/workflow-graph-flow";
 import { isWorkflowDefinition } from "../types";
 import type { Phase } from "../types";
 import { getErrorMessage } from "../utils/get-error-message";
+import { useRunLogStream } from "@/features/requests/hooks/use-run-log-stream";
+import { RunLogViewer } from "@/features/requests/components/run-log-viewer";
 
-function formatDuration(seconds: number): string {
+function formatDuration(seconds?: number | null): string {
+  if (typeof seconds !== "number" || Number.isNaN(seconds)) return "N/A";
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   return `${hours}h ${minutes}m`;
+}
+
+function formatDecimal(value: number | null | undefined, decimals: number, fallback: string): string {
+  if (typeof value !== "number" || Number.isNaN(value)) return fallback;
+  return value.toFixed(decimals);
 }
 
 function statusIcon(status: string) {
@@ -66,10 +76,21 @@ export default function PipelineDetailPage() {
   const { data: artifactsData } = useArtifacts(requestId);
   const { data: diffData } = useDiff(requestId);
   const { data: metricsData } = useMetrics(requestId);
+  const { events: runLogEvents } = useRunLogStream(requestId ?? "", { enabled: Boolean(requestId) });
+  const normalizedRunLogEvents = useMemo(
+    () =>
+      runLogEvents.map((event) => {
+        if (event.type) return event;
+        const fallbackType = typeof event.event === "string" ? event.event : undefined;
+        return fallbackType ? { ...event, type: fallbackType } : event;
+      }),
+    [runLogEvents]
+  );
 
   const pauseMutation = usePausePipeline();
   const resumeMutation = useResumePipeline();
   const cancelMutation = useCancelPipeline();
+  const relaunchMutation = useRelaunchPipeline();
 
   if (isLoading) {
     return (
@@ -146,6 +167,22 @@ export default function PipelineDetailPage() {
     }
   };
 
+  const handleRelaunch = async () => {
+    if (!requestId) return;
+    if (!confirm("Relaunch this pipeline from the beginning?")) {
+      return;
+    }
+    try {
+      const result = await relaunchMutation.mutateAsync(requestId);
+      toast.success("Pipeline relaunched");
+      navigate(`/app/dev-factory/sessions/${result.request_id}`);
+    } catch (error: unknown) {
+      toast.error("Failed to relaunch pipeline", {
+        description: getErrorMessage(error)
+      });
+    }
+  };
+
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
@@ -187,6 +224,20 @@ export default function PipelineDetailPage() {
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => refetch()}>
               <RefreshCw className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRelaunch}
+              disabled={relaunchMutation.isPending}
+              title="Relaunch pipeline"
+              aria-label="Relaunch pipeline"
+            >
+              {relaunchMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RotateCcw className="h-4 w-4" />
+              )}
             </Button>
             {pipeline.status === "running" && (
               <Button variant="outline" size="sm" onClick={handlePause} disabled={pauseMutation.isPending}>
@@ -236,7 +287,7 @@ export default function PipelineDetailPage() {
           {summary.cost_usd > 0 && (
             <div className="flex items-center gap-2">
               <DollarSign className="h-4 w-4 text-muted-foreground" />
-              <span className="text-white font-medium">${summary.cost_usd.toFixed(2)}</span>
+              <span className="text-white font-medium">${formatDecimal(summary.cost_usd, 2, "0.00")}</span>
             </div>
           )}
         </div>
@@ -375,12 +426,7 @@ export default function PipelineDetailPage() {
 
                     {/* Logs Tab */}
                     <TabsContent value="logs">
-                      <div className="rounded-lg bg-black/50 border border-white/10 p-4 font-mono text-sm min-h-[400px]">
-                        <p className="text-muted-foreground">Real-time log streaming coming soon...</p>
-                        <p className="text-xs text-muted-foreground mt-2">
-                          Logs will be streamed via SSE once the backend endpoint is available.
-                        </p>
-                      </div>
+                      <RunLogViewer events={normalizedRunLogEvents} fillHeight className="min-h-[400px]" />
                     </TabsContent>
 
                     {/* Diff Tab */}
@@ -405,7 +451,7 @@ export default function PipelineDetailPage() {
                               <CardHeader className="pb-3">
                                 <CardDescription>AI Cost</CardDescription>
                                 <CardTitle className="text-3xl">
-                                  ${metricsData.ai_cost_usd?.toFixed(2) ?? '0.00'}
+                                  ${formatDecimal(metricsData.ai_cost_usd, 2, "0.00")}
                                 </CardTitle>
                               </CardHeader>
                             </Card>
@@ -413,7 +459,7 @@ export default function PipelineDetailPage() {
                               <CardHeader className="pb-3">
                                 <CardDescription>Human Equivalent</CardDescription>
                                 <CardTitle className="text-3xl">
-                                  ${metricsData.human_cost_equivalent_usd?.toFixed(0) ?? '0'}
+                                  ${formatDecimal(metricsData.human_cost_equivalent_usd, 0, "0")}
                                 </CardTitle>
                               </CardHeader>
                             </Card>
@@ -421,7 +467,7 @@ export default function PipelineDetailPage() {
                               <CardHeader className="pb-3">
                                 <CardDescription>ROI Ratio</CardDescription>
                                 <CardTitle className="text-3xl">
-                                  {metricsData.roi_ratio?.toFixed(1) ?? '0.0'}x
+                                  {formatDecimal(metricsData.roi_ratio, 1, "0.0")}x
                                 </CardTitle>
                               </CardHeader>
                             </Card>
@@ -440,7 +486,9 @@ export default function PipelineDetailPage() {
                                     <span className="text-muted-foreground">
                                       {formatDuration(phase.duration_seconds)}
                                     </span>
-                                    <span className="text-white font-medium">${phase.ai_cost_usd.toFixed(3)}</span>
+                                    <span className="text-white font-medium">
+                                      ${formatDecimal(phase.ai_cost_usd, 3, "0.000")}
+                                    </span>
                                   </div>
                                 </div>
                               ))}

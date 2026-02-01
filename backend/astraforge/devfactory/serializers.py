@@ -80,6 +80,27 @@ class CreatePipelineSerializer(serializers.Serializer):
         required=False,
         allow_empty=True
     )
+    llm_provider = serializers.ChoiceField(
+        choices=["openai", "azure_openai", "ollama", "google"],
+        required=False,
+        allow_null=True,
+    )
+    llm_model = serializers.CharField(required=False, allow_blank=True)
+    reasoning_effort = serializers.ChoiceField(
+        choices=["low", "medium", "high"],
+        required=False,
+        allow_null=True,
+    )
+    reasoning_check = serializers.BooleanField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        llm_provider = (attrs.get("llm_provider") or "").strip()
+        llm_model = (attrs.get("llm_model") or "").strip()
+        if llm_model and not llm_provider:
+            raise serializers.ValidationError(
+                {"llm_provider": "Select a provider to set a model override."}
+            )
+        return attrs
 
 
 class ApprovalDecisionSerializer(serializers.Serializer):

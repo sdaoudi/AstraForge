@@ -102,7 +102,7 @@ services:
 
   app-migrate:
     image: ghcr.io/jeremyjouvancedev/astraforge:latest
-    command: python manage.py migrate
+    command: /bin/sh -c "python manage.py migrate && python manage.py load_workflow_templates"
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-astraforge}:${POSTGRES_PASSWORD:-astraforge}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5433}/${POSTGRES_DB:-astraforge}}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}

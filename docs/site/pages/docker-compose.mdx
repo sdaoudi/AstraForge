@@ -58,8 +58,9 @@ stack online:
 docker compose run --rm backend-migrate
 ```
 
-This builds the backend image, waits for Postgres/Redis, and executes
-`python manage.py migrate` so the DB schema matches the current code.
+This builds the backend image, waits for Postgres/Redis, runs
+`python manage.py migrate`, and then loads DevFactory workflow templates with
+`python manage.py load_workflow_templates` so the DB is ready to serve pipelines.
 
 ## 3. Launch the stack
 
