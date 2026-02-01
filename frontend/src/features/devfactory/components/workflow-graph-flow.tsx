@@ -17,23 +17,15 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./workflow-graph-flow.css";
-import { Phase, PhaseStatus } from "../types";
+import { Phase, PhaseStatus, WorkflowDefinition, WorkflowStep } from "../types";
 import { PhaseNode } from "./phase-node";
 
 interface WorkflowGraphFlowProps {
   phases: Phase[];
   visitedPhases: string[];
   currentPhase: string | null;
-  workflowDefinition: any;
+  workflowDefinition?: WorkflowDefinition | null;
   onPhaseClick?: (phase: Phase) => void;
-}
-
-interface WorkflowStep {
-  id: string;
-  name: string;
-  depends_on?: string[];
-  on_success?: string;
-  on_failure?: string;
 }
 
 export function WorkflowGraphFlow({

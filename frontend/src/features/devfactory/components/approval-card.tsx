@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useApprovePhase } from "../hooks/use-devfactory";
 import type { Phase } from "../types";
+import { getErrorMessage } from "../utils/get-error-message";
 
 interface ApprovalCardProps {
   requestId: string;
@@ -50,9 +51,9 @@ export function ApprovalCard({ requestId, phase, totalCostSoFar, totalDuration }
       });
       setFeedback("");
       setShowFeedback(false);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error("Failed to approve phase", {
-        description: error.response?.data?.message || error.message
+        description: getErrorMessage(error)
       });
     }
   };
@@ -79,9 +80,9 @@ export function ApprovalCard({ requestId, phase, totalCostSoFar, totalDuration }
       });
       setFeedback("");
       setShowFeedback(false);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error("Failed to reject phase", {
-        description: error.response?.data?.message || error.message
+        description: getErrorMessage(error)
       });
     }
   };

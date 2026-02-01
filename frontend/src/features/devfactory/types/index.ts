@@ -23,6 +23,34 @@ export type PhaseStatus =
 
 export type ValidationMode = "YOLO" | "YOLO_LIGHT" | "VALIDATION";
 
+export interface WorkflowStep {
+  id: string;
+  name?: string;
+  depends_on?: string[];
+  on_success?: string;
+  on_failure?: string;
+}
+
+export interface WorkflowDefinition {
+  steps: WorkflowStep[];
+}
+
+export interface PipelineMetadata {
+  pipeline?: WorkflowDefinition;
+  [key: string]: unknown;
+}
+
+export function isWorkflowDefinition(value: unknown): value is WorkflowDefinition {
+  if (!value || typeof value !== "object") return false;
+  const steps = (value as { steps?: unknown }).steps;
+  if (!Array.isArray(steps)) return false;
+  return steps.every((step) => {
+    if (!step || typeof step !== "object") return false;
+    const id = (step as { id?: unknown }).id;
+    return typeof id === "string" && id.length > 0;
+  });
+}
+
 export interface WorkflowTemplate {
   id: string;
   name: string;
@@ -76,7 +104,7 @@ export interface PipelineSummary {
 export interface Pipeline {
   request_id: string;
   workflow_template: string;
-  workflow_definition?: any; // Parsed workflow YAML/JSON
+  workflow_definition?: WorkflowDefinition | null; // Parsed workflow YAML/JSON
   validation_mode: ValidationMode;
   status: PipelineStatus;
   current_phase: string | null;
@@ -88,7 +116,7 @@ export interface Pipeline {
   project_branch: string;
   created_at: string;
   updated_at: string;
-  metadata?: Record<string, any>;
+  metadata?: PipelineMetadata;
 }
 
 export interface PipelineListItem {
@@ -134,7 +162,7 @@ export interface PipelineEvent {
   event: string;
   timestamp: string;
   phase?: string;
-  data?: Record<string, any>;
+  data?: Record<string, unknown>;
 }
 
 export interface PipelineDiff {

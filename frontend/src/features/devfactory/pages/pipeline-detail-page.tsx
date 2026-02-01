@@ -34,10 +34,11 @@ import {
   useResumePipeline,
   useCancelPipeline
 } from "../hooks/use-devfactory";
-import { WorkflowPhaseList } from "../components/workflow-phase-list";
 import { ApprovalCard } from "../components/approval-card";
 import { WorkflowGraphFlow } from "../components/workflow-graph-flow";
+import { isWorkflowDefinition } from "../types";
 import type { Phase } from "../types";
+import { getErrorMessage } from "../utils/get-error-message";
 
 function formatDuration(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
@@ -101,15 +102,19 @@ export default function PipelineDetailPage() {
   const pipeline = pipelineData.pipeline;
   const summary = pipelineData.summary;
   const awaitingPhase = pipeline.phases.find((p) => p.status === "awaiting_approval");
+  const workflowDefinition =
+    (isWorkflowDefinition(pipeline.workflow_definition) && pipeline.workflow_definition) ||
+    (isWorkflowDefinition(pipeline.metadata?.pipeline) && pipeline.metadata?.pipeline) ||
+    undefined;
 
   const handlePause = async () => {
     if (!requestId) return;
     try {
       await pauseMutation.mutateAsync(requestId);
       toast.success("Pipeline paused");
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error("Failed to pause pipeline", {
-        description: error.response?.data?.message || error.message
+        description: getErrorMessage(error)
       });
     }
   };
@@ -119,9 +124,9 @@ export default function PipelineDetailPage() {
     try {
       await resumeMutation.mutateAsync(requestId);
       toast.success("Pipeline resumed");
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error("Failed to resume pipeline", {
-        description: error.response?.data?.message || error.message
+        description: getErrorMessage(error)
       });
     }
   };
@@ -134,9 +139,9 @@ export default function PipelineDetailPage() {
     try {
       await cancelMutation.mutateAsync({ requestId });
       toast.success("Pipeline cancelled");
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error("Failed to cancel pipeline", {
-        description: error.response?.data?.message || error.message
+        description: getErrorMessage(error)
       });
     }
   };
@@ -252,7 +257,7 @@ export default function PipelineDetailPage() {
                   phases={pipeline.phases}
                   visitedPhases={pipeline.visited_phases || []}
                   currentPhase={pipeline.current_phase}
-                  workflowDefinition={pipeline.workflow_definition || pipeline.metadata?.pipeline}
+                  workflowDefinition={workflowDefinition}
                   onPhaseClick={setSelectedPhase}
                 />
               </CardContent>

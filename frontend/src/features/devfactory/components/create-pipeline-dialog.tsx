@@ -27,6 +27,7 @@ import { useCreatePipeline, useWorkflowTemplates } from "../hooks/use-devfactory
 import { useRepositoryLinks } from "@/features/repositories/hooks/use-repository-links";
 import { useWorkspace } from "@/features/workspaces/workspace-context";
 import type { ValidationMode } from "../types";
+import { getErrorMessage } from "../utils/get-error-message";
 
 const createPipelineSchema = z.object({
   workflow_template: z.string().min(1, "Please select a workflow template"),
@@ -51,6 +52,7 @@ export function CreatePipelineDialog({ open, onOpenChange, onSuccess }: CreatePi
   const { data: workflows, isLoading: workflowsLoading } = useWorkflowTemplates();
   const { data: repositories, isLoading: repositoriesLoading } = useRepositoryLinks(activeWorkspace?.uid);
   const createMutation = useCreatePipeline();
+  const attachmentsEnabled = import.meta.env.VITE_ENABLE_PIPELINE_ATTACHMENTS === "true";
 
   const {
     register,
@@ -126,10 +128,10 @@ export function CreatePipelineDialog({ open, onOpenChange, onSuccess }: CreatePi
       if (onSuccess) {
         onSuccess(result.request_id);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to create pipeline:", error);
       toast.error("Failed to create pipeline", {
-        description: error.response?.data?.message || error.message || "Unknown error"
+        description: getErrorMessage(error)
       });
     }
   };
@@ -313,7 +315,7 @@ export function CreatePipelineDialog({ open, onOpenChange, onSuccess }: CreatePi
 
           {/* Attachments - Disabled for V1 (backend doesn't support file uploads yet) */}
           {/* TODO: Re-enable in V1.1 when backend supports file uploads */}
-          {false && (
+          {attachmentsEnabled && (
             <div className="space-y-2">
               <Label htmlFor="attachments">Attachments (Optional)</Label>
               <div className="flex items-center gap-2">

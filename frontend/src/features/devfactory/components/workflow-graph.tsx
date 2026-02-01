@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Phase, PhaseStatus } from "../types";
+import { Phase, PhaseStatus, WorkflowDefinition, WorkflowStep } from "../types";
 import { Clock, DollarSign, AlertCircle, FileText, XCircle } from "lucide-react";
 import { cn } from "@/lib/cn";
 
@@ -23,7 +23,7 @@ interface WorkflowGraphProps {
   phases: Phase[];
   visitedPhases: string[];
   currentPhase: string | null;
-  workflowDefinition: any;
+  workflowDefinition?: WorkflowDefinition | null;
   onPhaseClick?: (phase: Phase) => void;
 }
 
@@ -78,10 +78,12 @@ export function WorkflowGraph({
     const transitions = new Map<string, { success?: string; failure?: string; depends_on?: string[] }>();
     const stepOrder: string[] = [];
 
-    workflowDefinition.steps.forEach((step: any, index: number) => {
+    const steps: WorkflowStep[] = workflowDefinition.steps;
+
+    steps.forEach((step, index) => {
       const stepId = step.id;
       stepOrder.push(stepId);
-      const defaultNext = workflowDefinition.steps[index + 1]?.id;
+      const defaultNext = steps[index + 1]?.id;
 
       transitions.set(stepId, {
         success: step.on_success || defaultNext,
@@ -95,7 +97,7 @@ export function WorkflowGraph({
 
     // If we have no phases but have workflow steps, create placeholder phases
     if (phaseMap.size === 0 && workflowDefinition.steps) {
-      workflowDefinition.steps.forEach((step: any) => {
+      steps.forEach((step) => {
         phaseMap.set(step.id, {
           id: step.id,
           name: step.name || step.id,
@@ -248,7 +250,7 @@ export function WorkflowGraph({
     }
 
     return { nodes: executionNodes, edges: executionEdges };
-  }, [phases, visitedPhases, currentPhase, workflowDefinition]);
+  }, [phases, visitedPhases, workflowDefinition]);
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId);
   const viewBoxWidth = Math.max(1400, nodes.length * 220 + 200);

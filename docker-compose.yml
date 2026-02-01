@@ -144,7 +144,9 @@ services:
       context: ./backend
     command: uvicorn astraforge.config.asgi:application --host 0.0.0.0 --port 8001 --reload
     privileged: true
-    user: "1000:999"
+    user: "${ASTRAFORGE_UID:-1000}:${ASTRAFORGE_GID:-1000}"
+    group_add:
+      - "${DOCKER_GID:-989}"
     env_file:
       - .env
     environment:
@@ -208,9 +210,11 @@ services:
   backend-worker:
     build:
       context: ./backend
-    command: celery -A astraforge.config.celery_app worker --loglevel=info -Q astraforge.core,astraforge.default --beat
+    command: celery -A astraforge.config.celery_app worker --loglevel=info -Q astraforge.core,astraforge.default --beat --schedule=/tmp/celerybeat-schedule
     privileged: true
-    user: "1000:999"
+    user: "${ASTRAFORGE_UID:-1000}:${ASTRAFORGE_GID:-1000}"
+    group_add:
+      - "${DOCKER_GID:-989}"
     env_file:
       - .env
     environment:
@@ -269,7 +273,9 @@ services:
       context: ./backend
     command: celery -A astraforge.config.celery_app worker --loglevel=info -Q astraforge.computer_use
     privileged: true
-    user: "1000:999"
+    user: "${ASTRAFORGE_UID:-1000}:${ASTRAFORGE_GID:-1000}"
+    group_add:
+      - "${DOCKER_GID:-989}"
     env_file:
       - .env
     environment:
@@ -328,7 +334,9 @@ services:
       context: ./backend
     command: celery -A astraforge.config.celery_app worker --loglevel=info -Q astraforge.astra_control
     privileged: true
-    user: "1000:999"
+    user: "${ASTRAFORGE_UID:-1000}:${ASTRAFORGE_GID:-1000}"
+    group_add:
+      - "${DOCKER_GID:-989}"
     env_file:
       - .env
     environment:
