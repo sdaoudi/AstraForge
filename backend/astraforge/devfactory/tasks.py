@@ -3,6 +3,7 @@
 import logging
 import os
 import uuid
+from datetime import datetime, timezone
 from typing import Dict, Any
 
 from celery import shared_task
@@ -126,14 +127,51 @@ def execute_pipeline_task(self, request_id: str):
 
         logger.info(f"Loaded workflow '{workflow.name}' v{workflow.version} with {len(workflow.steps)} phases")
 
-        # 4. Initialize event streaming
+        # 4. Initialize event streaming + persistent run record
         run_id = str(uuid.uuid4())
         run_log = container.resolve_run_log()
+        run_record = {
+            "id": run_id,
+            "request_id": request.id,
+            "status": "running",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "finished_at": None,
+            "events": [],
+            "diff": None,
+            "reports": {},
+            "artifacts": {},
+            "source": "devfactory",
+        }
+        runs_meta = list(request.metadata.get("runs", []) or [])
+        runs_meta.append(run_record)
+        request.metadata["runs"] = runs_meta
+        repository.save(request)
+        max_events = int(os.getenv("RUN_LOG_MAX_EVENTS", "2000"))
+        persist_every = int(os.getenv("RUN_LOG_PERSIST_EVERY", "25"))
+        pending_events = 0
 
         # Helper to publish events with request_id
         def publish_event(event: Dict[str, Any]) -> None:
+            nonlocal pending_events
             payload = _normalize_run_log_event(event, request_id=request.id, run_id=run_id)
+            payload.setdefault("created_at", datetime.now(timezone.utc).isoformat())
+            run_record["events"].append(payload)
+            if max_events > 0 and len(run_record["events"]) > max_events:
+                run_record["events"] = run_record["events"][-max_events:]
             run_log.publish(request.id, payload)
+            pending_events += 1
+            event_type = payload.get("type")
+            if pending_events >= persist_every or event_type in {
+                "phase_completed",
+                "phase_failed",
+                "phase_rejected",
+                "pipeline_completed",
+                "pipeline_failed",
+                "pipeline_paused",
+                "pipeline_cancelled",
+            }:
+                repository.save(request)
+                pending_events = 0
 
         # 5. Initialize components
         provisioner = get_provisioner()
@@ -171,6 +209,7 @@ def execute_pipeline_task(self, request_id: str):
             agent_registry=agent_registry,
             artifact_collector=artifact_collector,
             approval_handler=approval_handler,
+            save_request=repository.save,
         )
 
         # 10. Execute pipeline
@@ -207,6 +246,8 @@ def execute_pipeline_task(self, request_id: str):
             request.transition(RequestState.FAILED)
             logger.error(f"Pipeline failed for request {request_id}")
 
+        run_record["status"] = outcome.status
+        run_record["finished_at"] = datetime.now(timezone.utc).isoformat()
         repository.save(request)
 
         return {
@@ -223,6 +264,9 @@ def execute_pipeline_task(self, request_id: str):
         # Update request state to failed
         if request and repository:
             try:
+                if "run_record" in locals():
+                    run_record["status"] = "failed"
+                    run_record["finished_at"] = datetime.now(timezone.utc).isoformat()
                 request.transition(RequestState.FAILED)
                 if "pipeline" in request.metadata:
                     request.metadata["pipeline"]["status"] = "failed"
@@ -350,13 +394,50 @@ def resume_pipeline_task(self, request_id: str):
             metadata={"container": workspace_ref}
         )
 
-        # 8. Initialize event streaming
+        # 8. Initialize event streaming + persistent run record
         run_id = str(uuid.uuid4())
         run_log = container.resolve_run_log()
+        run_record = {
+            "id": run_id,
+            "request_id": request.id,
+            "status": "running",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "finished_at": None,
+            "events": [],
+            "diff": None,
+            "reports": {},
+            "artifacts": {},
+            "source": "devfactory",
+        }
+        runs_meta = list(request.metadata.get("runs", []) or [])
+        runs_meta.append(run_record)
+        request.metadata["runs"] = runs_meta
+        repository.save(request)
+        max_events = int(os.getenv("RUN_LOG_MAX_EVENTS", "2000"))
+        persist_every = int(os.getenv("RUN_LOG_PERSIST_EVERY", "25"))
+        pending_events = 0
 
         def publish_event(event: Dict[str, Any]) -> None:
+            nonlocal pending_events
             payload = _normalize_run_log_event(event, request_id=request_id, run_id=run_id)
+            payload.setdefault("created_at", datetime.now(timezone.utc).isoformat())
+            run_record["events"].append(payload)
+            if max_events > 0 and len(run_record["events"]) > max_events:
+                run_record["events"] = run_record["events"][-max_events:]
             run_log.publish(request_id, payload)
+            pending_events += 1
+            event_type = payload.get("type")
+            if pending_events >= persist_every or event_type in {
+                "phase_completed",
+                "phase_failed",
+                "phase_rejected",
+                "pipeline_completed",
+                "pipeline_failed",
+                "pipeline_paused",
+                "pipeline_cancelled",
+            }:
+                repository.save(request)
+                pending_events = 0
 
         # 9. Initialize agents, artifacts, approval handler
         runner = CommandRunner()
@@ -383,6 +464,7 @@ def resume_pipeline_task(self, request_id: str):
             agent_registry=agent_registry,
             artifact_collector=artifact_collector,
             approval_handler=approval_handler,
+            save_request=repository.save,
         )
 
         logger.info(f"Orchestrator initialized for resume, starting from phase: {from_phase_id}")
@@ -413,6 +495,8 @@ def resume_pipeline_task(self, request_id: str):
             request.state = RequestState.FAILED
             request.metadata["pipeline"]["status"] = "failed"
 
+        run_record["status"] = outcome.status
+        run_record["finished_at"] = datetime.now(timezone.utc).isoformat()
         repository.save(request)
 
         # 14. Cleanup (if not keeping workspace alive)
@@ -434,6 +518,9 @@ def resume_pipeline_task(self, request_id: str):
 
         # Update request state
         if request and repository:
+            if "run_record" in locals():
+                run_record["status"] = "failed"
+                run_record["finished_at"] = datetime.now(timezone.utc).isoformat()
             request.state = RequestState.FAILED
             if "pipeline" in request.metadata:
                 request.metadata["pipeline"]["status"] = "failed"

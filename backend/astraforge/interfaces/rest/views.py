@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 from datetime import datetime
 
@@ -368,6 +369,20 @@ class RunLogStreamView(APIView):
         except KeyError as exc:
             raise NotFound("Request not found") from exc
         run_log = container.resolve_run_log()
+        use_db_polling = False
+        try:
+            from astraforge.infrastructure.event_bus.memory import InMemoryRunLogStreamer
+            use_db_polling = isinstance(run_log, InMemoryRunLogStreamer)
+        except Exception:
+            use_db_polling = False
+
+        def _collect_run_events():
+            request_obj = repository.get(request_id, user_id=str(request.user.id))
+            runs_meta = list(request_obj.metadata.get("runs", []) or [])
+            if not runs_meta:
+                return []
+            run_meta = runs_meta[-1]
+            return list(run_meta.get("events", []) or [])
 
         def event_stream():
             handshake = {
@@ -377,9 +392,23 @@ class RunLogStreamView(APIView):
             }
             yield "event: message\n"
             yield "data: " + json.dumps(handshake) + "\n\n"
-            for event in run_log.stream(request_id):
-                yield "event: message\n"
-                yield "data: " + json.dumps(event) + "\n\n"
+            if use_db_polling:
+                seen = 0
+                while True:
+                    events = _collect_run_events()
+                    if seen > len(events):
+                        seen = 0
+                    for event in events[seen:]:
+                        yield "event: message\n"
+                        yield "data: " + json.dumps(event) + "\n\n"
+                        if event.get("type") == "completed":
+                            return
+                    seen = len(events)
+                    time.sleep(1)
+            else:
+                for event in run_log.stream(request_id):
+                    yield "event: message\n"
+                    yield "data: " + json.dumps(event) + "\n\n"
 
         response = StreamingHttpResponse(
             event_stream(), content_type="text/event-stream"

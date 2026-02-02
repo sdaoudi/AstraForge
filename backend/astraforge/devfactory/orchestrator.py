@@ -61,6 +61,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
         approval_handler: ApprovalGateHandler,
         proxy_base_port: int = 5200,
         image: str = None,
+        save_request: Callable[[Request], None] | None = None,
     ):
         self.provisioner = provisioner
         self.runner = runner
@@ -69,6 +70,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
         self.approval_handler = approval_handler
         self.proxy_base_port = proxy_base_port
         self.image = image
+        self.save_request = save_request
 
     def prepare(
         self,
@@ -237,6 +239,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
                 "phase_name": phase.description,
                 "agent_runtime": phase.runtime,
                 "agent_model": phase.model,
+                "message": f"Phase started: {phase.description}",
             })
 
             try:
@@ -255,6 +258,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
                         "event": "approval_required",
                         "phase_id": phase.id,
                         "phase_name": phase.description,
+                        "message": f"Approval required for phase: {phase.description}",
                     })
 
                     decision = self.approval_handler.wait_for_approval(
@@ -268,16 +272,19 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
                         "event": "approval_decision",
                         "phase_id": phase.id,
                         "action": decision.action,
+                        "message": f"Approval decision: {decision.action}",
                     })
 
                     # Handle approval decision
                     if decision.action == "cancel":
                         stream({"event": "pipeline_cancelled", "phase": phase.id, "reason": "User cancelled"})
                         request.metadata["pipeline"]["status"] = "cancelled"
+                        self._persist_request(request, context="pipeline_cancelled")
                         break
                     elif decision.action == "pause":
                         stream({"event": "pipeline_paused", "phase": phase.id})
                         request.metadata["pipeline"]["status"] = "paused"
+                        self._persist_request(request, context="pipeline_paused")
                         break
                     elif decision.action in ["reject", "request_changes"]:
                         # Inject feedback into outcome for retry
@@ -292,10 +299,12 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
                             "event": "phase_rejected",
                             "phase_id": phase.id,
                             "feedback": decision.comments,
+                            "message": "Phase rejected: changes requested",
                         })
 
                 # 5. Determine next phase (state machine)
                 next_phase_id = state_machine.get_next_phase(phase, outcome, artifacts)
+                self._persist_request(request, context="phase_completed")
 
                 outcomes.append(outcome)
                 current_phase_id = next_phase_id
@@ -305,6 +314,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
                     "phase_id": phase.id,
                     "status": outcome.status,
                     "artifacts_count": len(artifacts),
+                    "message": f"Phase completed: {phase.description} ({outcome.status})",
                 })
 
             except Exception as exc:
@@ -313,9 +323,11 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
                     "event": "phase_failed",
                     "phase_id": phase.id,
                     "error": str(exc),
+                    "message": f"Phase failed: {phase.description}",
                 })
 
                 self._mark_phase_failed(request, phase, str(exc))
+                self._persist_request(request, context="phase_failed")
 
                 # Decide: retry, fail, or escalate
                 if phase.retry_count < workflow.defaults.retries:
@@ -324,6 +336,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
                         "event": "phase_retry",
                         "phase_id": phase.id,
                         "attempt": phase.retry_count,
+                        "message": f"Retrying phase: {phase.description} (attempt {phase.retry_count})",
                     })
                     # Stay on same phase
                 else:
@@ -380,6 +393,13 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
 
         # 4. Update phase status to running
         self._mark_phase_running(request, phase)
+        self._persist_request(request, context="phase_running")
+
+        def phase_stream(event: dict[str, Any]) -> None:
+            payload = dict(event)
+            payload.setdefault("phase_id", phase.id)
+            payload.setdefault("phase_name", phase.description)
+            stream(payload)
 
         # 5. Execute agent
         phase_start = time.time()
@@ -395,7 +415,7 @@ class MultiAgentWorkspaceOperator(WorkspaceOperator):
             provider=phase.provider,
             reasoning_effort=phase.reasoning_effort,
             reasoning_check=reasoning_check,
-            stream=stream,
+            stream=phase_stream,
         )
         phase_duration = int(time.time() - phase_start)
 
@@ -541,6 +561,15 @@ Phase Instructions:
         }
         pipeline.setdefault("phases", []).append(phase_record)
         request.metadata["pipeline"] = pipeline
+
+    def _persist_request(self, request: Request, *, context: str) -> None:
+        """Persist request updates when a repository callback is provided."""
+        if not self.save_request:
+            return
+        try:
+            self.save_request(request)
+        except Exception:
+            logger.warning("Failed to persist request during %s", context, exc_info=True)
 
     def _update_phase_metadata(self, request: Request, phase, outcome: AgentOutcome, artifacts: Dict[str, Any]):
         """Update phase metadata with results"""

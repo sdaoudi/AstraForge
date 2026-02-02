@@ -823,16 +823,23 @@ class PipelineViewSet(viewsets.ViewSet):
         phases = pipeline.get("phases", [])
 
         artifacts = []
+        include_content = request.query_params.get("include_content") in {"1", "true", "True"}
         for phase in phases:
             phase_artifacts = phase.get("artifacts", {})
-            for artifact_key, artifact_path in phase_artifacts.items():
-                artifacts.append({
+            for artifact_key, artifact_value in phase_artifacts.items():
+                path, content, size_bytes = self._normalize_artifact_value(artifact_key, artifact_value)
+                artifact_entry = {
                     "phase_id": phase["id"],
                     "phase_name": phase.get("name", phase["id"]),
                     "artifact_key": artifact_key,
-                    "path": artifact_path,
-                    "type": self._get_artifact_type(artifact_path),
-                })
+                    "path": path,
+                    "type": self._get_artifact_type(path),
+                }
+                if size_bytes is not None:
+                    artifact_entry["size_bytes"] = size_bytes
+                if include_content and content is not None:
+                    artifact_entry["content"] = content
+                artifacts.append(artifact_entry)
 
         return Response({
             "request_id": req.id,
@@ -950,6 +957,8 @@ class PipelineViewSet(viewsets.ViewSet):
 
     def _get_artifact_type(self, path):
         """Infer artifact type from path"""
+        if not isinstance(path, str):
+            return "unknown"
         if path.endswith(".json"):
             return "json"
         elif path.endswith(".md"):
@@ -962,6 +971,22 @@ class PipelineViewSet(viewsets.ViewSet):
             return "text"
         else:
             return "unknown"
+
+    def _normalize_artifact_value(self, artifact_key, artifact_value):
+        """Normalize artifact metadata to path/content/size tuple."""
+        if isinstance(artifact_value, dict):
+            path = artifact_value.get("path") or artifact_value.get("uri") or artifact_key
+            content = artifact_value.get("content")
+            size_bytes = artifact_value.get("size_bytes")
+            return path, content, size_bytes
+
+        if artifact_value is None:
+            return artifact_key, None, None
+
+        if isinstance(artifact_value, str):
+            return artifact_value, None, None
+
+        return str(artifact_value), None, None
 
     def _calculate_diff_stats(self, diff):
         """Calculate diff statistics"""
