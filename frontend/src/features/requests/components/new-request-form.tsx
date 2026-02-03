@@ -60,7 +60,7 @@ export function NewRequestForm({ projects }: NewRequestFormProps) {
       projectId: defaultProjectId,
       prompt: "",
       llmProvider: "ollama",
-      llmModel: "devstral-small-2:24b",
+      llmModel: "mistralai/devstral-2512",
       reasoningEffort: "high",
       reasoningCheck: true
     },
@@ -186,7 +186,7 @@ export function NewRequestForm({ projects }: NewRequestFormProps) {
                     <LLMSelectionFields
                       provider={field.value}
                       onProviderChange={field.onChange}
-                      model={form.watch("llmModel") || "devstral-small-2:24b"}
+                      model={form.watch("llmModel") || "mistralai/devstral-2512"}
                       onModelChange={(val) => form.setValue("llmModel", val)}
                       reasoningCheck={form.watch("reasoningCheck")}
                       onReasoningCheckChange={(val) => form.setValue("reasoningCheck", val)}

@@ -26,7 +26,7 @@ class SandboxSessionCreateSerializer(serializers.Serializer):
     restore_snapshot_id = serializers.UUIDField(required=False, allow_null=True)
     idle_timeout_sec = serializers.IntegerField(default=300, min_value=60)
     max_lifetime_sec = serializers.IntegerField(default=3600, min_value=300)
-    workspace_uid = serializers.CharField(required=False, allow_blank=True)
+    workspace_uid = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     metadata = serializers.JSONField(required=False, default=dict)
 
     def validate(self, attrs):

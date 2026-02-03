@@ -127,7 +127,7 @@ interface ComputerUseSetupProps {
 export function ComputerUseSetup({ onSubmit, isPending }: ComputerUseSetupProps) {
   const [goal, setGoal] = useState("");
   const [llmProvider, setLlmProvider] = useState<LLMProvider>("ollama");
-  const [llmModel, setLlmModel] = useState("devstral-small-2:24b");
+  const [llmModel, setLlmModel] = useState("mistralai/devstral-2512");
   const [reasoningCheck, setReasoningCheck] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("high");
 

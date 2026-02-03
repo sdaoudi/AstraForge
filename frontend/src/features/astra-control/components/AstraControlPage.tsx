@@ -272,7 +272,7 @@ export function AstraControlPage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<AstraControlSession[]>([]);
   const [llmProvider, setLlmProvider] = useState<LLMProvider>('ollama');
-  const [llmModel, setLlmModel] = useState('devstral-small-2:24b');
+  const [llmModel, setLlmModel] = useState('mistralai/devstral-2512');
   const [reasoningCheck, setReasoningCheck] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('high');
   const [validationRequired, setValidationRequired] = useState(true);

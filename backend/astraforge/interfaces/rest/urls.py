@@ -27,6 +27,7 @@ from astraforge.interfaces.rest.views import (
     WorkspaceViewSet,
 )
 from astraforge.sandbox.views import SandboxSessionViewSet
+from astraforge.sandbox.deepagent_views import DeepAgentConversationViewSet
 
 from astraforge.astra_control.views import AstraControlSessionViewSet
 
@@ -41,6 +42,7 @@ router.register(r"merge-requests", MergeRequestViewSet, basename="merge-request"
 router.register(r"computer-use/runs", ComputerUseRunViewSet, basename="computer-use-run")
 router.register(r"astra-control/sessions", AstraControlSessionViewSet, basename="astra-control-session")
 router.register(r"sandbox/sessions", SandboxSessionViewSet, basename="sandbox-session")
+router.register(r"deepagent/conversations", DeepAgentConversationViewSet, basename="deepagent-conversation")
 router.register(r"workspaces", WorkspaceViewSet, basename="workspace")
 
 urlpatterns = [

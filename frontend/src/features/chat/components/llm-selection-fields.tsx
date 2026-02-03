@@ -127,7 +127,7 @@ export function LLMSelectionFields({
         </div>
         <Input
           aria-label="Model"
-          placeholder={model || (provider === "ollama" ? "devstral-small-2:24b" : "gpt-4o")}
+          placeholder={model || (provider === "ollama" ? "mistralai/devstral-2512" : "gpt-4o")}
           className={inputClassName}
           value={model}
           onChange={(e) => onModelChange(e.target.value)}

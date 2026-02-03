@@ -195,7 +195,12 @@ const navSections = [
   }
 ];
 
-export function Sidebar() {
+interface SidebarProps {
+  isMobileOpen?: boolean;
+  onMobileClose?: () => void;
+}
+
+export function Sidebar({ isMobileOpen = false, onMobileClose }: SidebarProps) {
   const { logout, authSettings, isAuthenticated } = useAuth();
   const { activeWorkspace } = useWorkspace();
   const billingEnabled = authSettings?.billing_enabled ?? true;
@@ -284,7 +289,11 @@ export function Sidebar() {
   const usageUnavailable = usageError || !workspaceUsage;
 
   return (
-    <aside className="relative hidden h-full w-64 flex-col overflow-y-auto overflow-x-hidden border-r border-sidebar-border/70 bg-sidebar-background/90 pb-4 text-sidebar-foreground shadow-xl shadow-primary/10 lg:flex">
+    <aside className={cn(
+      "fixed inset-y-0 left-0 z-50 h-full w-64 flex-col overflow-y-auto overflow-x-hidden border-r border-sidebar-border/70 bg-sidebar-background/90 pb-4 text-sidebar-foreground shadow-xl shadow-primary/10 transition-transform duration-300 ease-in-out",
+      "lg:relative lg:flex",
+      isMobileOpen ? "flex translate-x-0" : "hidden -translate-x-full lg:translate-x-0"
+    )}>
       <div className="relative flex items-center gap-3 px-4 pb-4 pt-5">
         <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-sidebar-primary/15 text-sidebar-primary ring-1 ring-sidebar-border/80">
           <Sparkles className="h-5 w-5" />
@@ -314,6 +323,7 @@ export function Sidebar() {
                   key={item.to}
                   to={item.to}
                   end={item.exact}
+                  onClick={() => onMobileClose?.()}
                   className={({ isActive }) =>
                     cn(
                       "flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition",
